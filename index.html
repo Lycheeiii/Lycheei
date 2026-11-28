@@ -486,7 +486,7 @@
           ・官网选：fish.audio 首页浏览社区音色，点进喜欢的音色详情页，复制它的音色 ID 填到上面；<br>
           ・克隆专属音色：官网录 10~30 秒音频即可克隆出独一无二的声线。<br>
           <b>③ 语气控制</b><br>
-          App 会自动按角色情绪加语气标签：开心→[excited]、生气→[angry]、伤心→[sad]、害羞→[soft tone]，无需手动设置。<br>
+          角色情绪通过台词本身的措辞传达（App 不再注入英文语气标签——部分模型会把标签当单词念出来）。<br>
           <b>④ 注意</b><br>
           ・免费期到 <b>2026-11-30</b>（官方公告），之后可能收费或结束免费；<br>
           ・网页版直连会被浏览器跨域拦截，需在上方填一个 CORS 代理（APK 版无此问题）。
@@ -655,7 +655,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.10.0";
+const APP_VERSION = "1.10.1";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -681,6 +681,10 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.10.1", date: "2026-11-28", items: [
+    "修复对话语音开头读出一截英文/怪发音：不再向语音文本注入 [excited] 等英文情绪标签（部分模型会照着念出来）",
+    "保险起见，语音文本开头残留的情绪标签（如 [开心]）也会自动剥掉"
+  ]},
   { ver: "1.10.0", date: "2026-11-28", items: [
     "新增「打帧」标记：底部新按钮，一键把当前场景背景+角色立绘记到下一条对话",
     "故事回放按帧还原：随对话进程自动切换场景和立绘，无帧处保持上一状态",
@@ -1280,8 +1284,8 @@ function splitSegments(text) {
 }
 async function speakFish(text, emo, onEnd, voiceId) {
   // 语音只读台词，旁白（括号内容）不读；voiceId 可指定角色音色（多角色）
-  const spoken = stripNarration(text);
-  const tag = FISH_TAGS[emo];
+  // 注：不再注入 [excited] 等英文语气标签——部分模型会把它当单词念出来
+  const spoken = stripNarration(text).replace(/^\s*[【\[][^】\]]{1,6}[】\]]\s*/, "").trim();
   if (!spoken) { if (onEnd) onEnd(); return; }
   const vId = voiceId || cfg.fishVoice || "";
   // APK 原生通道：首选整段流式播放（一次合成、情绪语调连贯、边合成边播），失败退回分句流水线
@@ -1292,7 +1296,7 @@ async function speakFish(text, emo, onEnd, voiceId) {
       if (onEnd) onEnd();
       return;
     }
-    const fullText = tag ? "[" + tag + "] " + spoken : spoken;
+    const fullText = spoken;
     const opts = t => ({ text: t, apiKey: cfg.fishKey, model: cfg.fishModel || "s2.1-pro-free", voiceId: vId });
     const doneWait = ms => new Promise(res => {
       fishDoneCb = res;
@@ -1321,8 +1325,7 @@ async function speakFish(text, emo, onEnd, voiceId) {
     try {
       // 过滤纯标点/无实义句子（如「……」），Fish 对退化输入会返回极小的坏音频
       const segs = splitSegments(spoken)
-        .filter(s => /[\u4e00-\u9fa5a-zA-Z0-9]/.test(s))
-        .map(s => tag ? "[" + tag + "] " + s : s);
+        .filter(s => /[\u4e00-\u9fa5a-zA-Z0-9]/.test(s));
       if (!segs.length) { if (onEnd) onEnd(); return; }
       abortNativeSpeech();
       let stop = false;
@@ -1390,7 +1393,7 @@ async function speakFish(text, emo, onEnd, voiceId) {
         "Content-Type": "application/json",
         "model": cfg.fishModel || "s2.1-pro-free"
       },
-      body: JSON.stringify({ text: tag ? "[" + tag + "] " + spoken : spoken, reference_id: vId || undefined, format: "mp3" }),
+      body: JSON.stringify({ text: spoken, reference_id: vId || undefined, format: "mp3" }),
       signal: ctrl.signal
     });
     clearTimeout(timer);
