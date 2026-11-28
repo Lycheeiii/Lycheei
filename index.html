@@ -278,6 +278,32 @@
   .bg-thumb.builtin-s2 { background: linear-gradient(180deg,#0d0d1f,#1f2a4d 60%,#3a4a7d); }
   .bg-thumb.builtin-s3 { background: linear-gradient(180deg,#7fb2d9,#b8d8e8 50%,#d8e8c0); }
 
+  /* 多任务侧边栏 */
+  #sidebar-mask { position: absolute; inset: 0; background: rgba(0,0,0,.5); z-index: 44; display: none; }
+  #sidebar-mask.show { display: block; }
+  #sidebar {
+    position: absolute; top: 0; left: -320px;
+    width: min(300px, 82vw); height: 100%;
+    background: var(--panel);
+    border-right: 1px solid rgba(232,164,200,.3);
+    z-index: 46;
+    padding: 20px 16px;
+    overflow-y: auto;
+    transition: left .3s ease;
+    backdrop-filter: blur(12px);
+    display: flex; flex-direction: column;
+  }
+  #sidebar.open { left: 0; }
+  .sb-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .sb-head h2 { color: var(--primary); font-size: 1.1rem; }
+  #sb-close { background: none; border: none; color: var(--text); font-size: 1.3rem; cursor: pointer; }
+  .session-item { background: rgba(255,255,255,.07); border: 1px solid rgba(232,164,200,.2); border-radius: 10px; padding: 10px 12px; margin: 8px 0; cursor: pointer; position: relative; transition: background .2s; }
+  .session-item:active { background: rgba(255,255,255,.12); }
+  .session-item.active { border-color: var(--primary); background: rgba(232,164,200,.14); }
+  .session-item .s-title { font-weight: bold; font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 26px; }
+  .session-item .s-meta { font-size: .75rem; color: #a898c0; margin-top: 4px; }
+  .session-item .s-del { position: absolute; top: 6px; right: 6px; background: none; border: none; color: #a898c0; font-size: .95rem; cursor: pointer; padding: 4px; line-height: 1; }
+
   /* 故事剧场 */
   #story-panel { position: absolute; inset: 0; background: rgba(10,8,18,.9); z-index: 45; display: none; overflow-y: auto; padding: 30px 6vw; backdrop-filter: blur(6px); }
   #story-panel.show { display: block; }
@@ -412,6 +438,7 @@
       <button class="btn" id="btn-send">发送</button>
     </div>
     <div id="actionbar">
+      <button class="btn ghost small" id="btn-sessions">多任务</button>
       <button class="btn ghost small" id="btn-history">历史</button>
       <button class="btn ghost small" id="btn-workbench">工作台</button>
       <button class="btn ghost small" id="btn-story">讲故事</button>
@@ -589,6 +616,14 @@
     <div id="story-list"></div>
   </div>
 
+  <!-- 多任务侧边栏 -->
+  <div id="sidebar-mask"></div>
+  <div id="sidebar">
+    <div class="sb-head"><h2>对话多任务</h2><button id="sb-close">✕</button></div>
+    <button class="btn" id="sb-new" style="width:100%">＋ 新建对话</button>
+    <div id="sb-list" style="margin-top:6px"></div>
+  </div>
+
   <!-- 形象工作台 -->
   <div id="workbench">
     <div id="wb-card">
@@ -642,10 +677,15 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.5.2";
+const APP_VERSION = "1.6.0";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 const CHANGELOG = [
+  { ver: "1.6.0", date: "2026-11-28", items: [
+    "新增侧边栏多任务：可同时进行多个不同的对话",
+    "每个对话独立保存聊天记录与好感度，随时切换不串线",
+    "支持新建、删除对话，新对话自动用第一句话命名"
+  ]},
   { ver: "1.5.2", date: "2026-11-28", items: [
     "修复安卓键盘弹出/收起后页面出现大片黑色可滚动区域的问题（高度改用百分比实时跟随视口）",
     "界面布局高度全面适配安卓 WebView 视口缩放"
@@ -792,6 +832,8 @@ let cfg = {
 let history = [];       // {role, content, emo}
 let stories = [];       // {id, title, date, scene, msgs}
 let affinity = 0;
+let sessions = [];      // 多任务会话: {id, title, date, msgs, affinity}
+let curSid = null;      // 当前会话 id
 let typing = false, typeTimer = null, fullText = "";
 
 const $ = id => document.getElementById(id);
@@ -805,15 +847,35 @@ function loadStore() {
     stories = JSON.parse(localStorage.getItem("shinsekai_lite_stories") || "[]");
     affinity = parseInt(localStorage.getItem("shinsekai_lite_aff") || "0");
   } catch (e) {}
+  loadSessions();
   applyCfg();
+}
+function loadSessions() {
+  try {
+    sessions = JSON.parse(localStorage.getItem("shinsekai_lite_sessions") || "[]");
+    curSid = parseInt(localStorage.getItem("shinsekai_lite_cur") || "null") || null;
+  } catch (e) { sessions = []; curSid = null; }
+  if (!sessions.length) {
+    // 迁移旧版单对话为第一个会话
+    sessions = [{ id: Date.now(), title: (cfg.name || "角色") + " · 主对话",
+      date: new Date().toLocaleString("zh-CN", { hour12: false }),
+      msgs: (history || []).slice(), affinity: affinity }];
+    curSid = sessions[0].id;
+  }
+  if (!sessions.find(x => x.id === curSid)) curSid = sessions[sessions.length - 1].id;
+  const cur = sessions.find(x => x.id === curSid);
+  history = (cur.msgs || []).slice();
+  affinity = (typeof cur.affinity === "number") ? cur.affinity : 0;
 }
 function saveStore() {
   try {
+    const cur = sessions.find(x => x.id === curSid);
+    if (cur) { cur.msgs = history.slice(-60); cur.affinity = affinity; }
     localStorage.setItem("shinsekai_lite_cfg", JSON.stringify(cfg));
-    localStorage.setItem("shinsekai_lite_hist", JSON.stringify(history.slice(-60)));
-    localStorage.setItem("shinsekai_lite_aff", String(affinity));
+    localStorage.setItem("shinsekai_lite_sessions", JSON.stringify(sessions.slice(-30)));
+    localStorage.setItem("shinsekai_lite_cur", String(curSid));
     localStorage.setItem("shinsekai_lite_stories", JSON.stringify(stories.slice(-20)));
-  } catch (e) { toast("本地存储空间不足，最新的背景图可能没存上"); }
+  } catch (e) { toast("本地存储空间不足，最新的内容可能没存上"); }
 }
 function applyScene() {
   const st = $("stage");
@@ -1256,6 +1318,11 @@ async function send() {
   input.value = "";
   input.style.height = "auto";
   history.push({ role: "user", content: text, emo: "平静" });
+  // 新会话自动用第一句话命名
+  const curSes = sessions.find(x => x.id === curSid);
+  if (curSes && (!curSes.title || curSes.title === "新对话")) {
+    curSes.title = text.slice(0, 14) + (text.length > 14 ? "…" : "");
+  }
   $("char-name").textContent = "✦ " + cfg.username;
   typeText(text);
   $("btn-send").disabled = true;
@@ -1297,6 +1364,99 @@ function renderHistory() {
     list.appendChild(d);
   });
 }
+
+// ============ 多任务会话（侧边栏） ============
+function showSessionLast() {
+  if (history.length) {
+    const last = history[history.length - 1];
+    $("char-name").textContent = "✦ " + (last.role === "user" ? cfg.username : cfg.name);
+    fullText = last.content;
+    $("dialog-text").innerHTML = "";
+    $("dialog-text").appendChild(document.createTextNode(last.content));
+    setEmotion(last.emo || "平静");
+  } else {
+    setEmotion("开心");
+    typeText("新对话开始啦～" + cfg.name + "在这里等你哦。");
+  }
+}
+function renderSessions() {
+  const list = $("sb-list"); list.innerHTML = "";
+  if (!sessions.length) {
+    list.innerHTML = '<p style="color:#999;font-size:.85rem">暂无对话</p>';
+    return;
+  }
+  sessions.slice().reverse().forEach(s => {
+    const d = document.createElement("div");
+    d.className = "session-item" + (s.id === curSid ? " active" : "");
+    const title = document.createElement("div");
+    title.className = "s-title"; title.textContent = s.title || "未命名对话";
+    const meta = document.createElement("div");
+    meta.className = "s-meta";
+    meta.textContent = (s.date || "") + " · " + ((s.msgs || []).length) + " 条";
+    const del = document.createElement("button");
+    del.className = "s-del"; del.textContent = "✕";
+    del.onclick = ev => { ev.stopPropagation(); deleteSession(s.id); };
+    d.appendChild(title); d.appendChild(meta); d.appendChild(del);
+    d.onclick = () => switchSession(s.id);
+    list.appendChild(d);
+  });
+}
+function openSidebar() { renderSessions(); $("sidebar").classList.add("open"); $("sidebar-mask").classList.add("show"); }
+function closeSidebar() { $("sidebar").classList.remove("open"); $("sidebar-mask").classList.remove("show"); }
+function switchSession(id) {
+  if (id === curSid) { closeSidebar(); return; }
+  saveStore(); // 先保存当前会话
+  const s = sessions.find(x => x.id === id);
+  if (!s) return;
+  curSid = id;
+  history = (s.msgs || []).slice();
+  affinity = (typeof s.affinity === "number") ? s.affinity : 0;
+  saveStore(); applyCfg(); closeSidebar();
+  showSessionLast();
+  toast("已切换: " + (s.title || "对话"));
+}
+function newSession() {
+  saveStore();
+  const s = { id: Date.now(), title: "新对话",
+    date: new Date().toLocaleString("zh-CN", { hour12: false }),
+    msgs: [], affinity: 0 };
+  sessions.push(s);
+  curSid = s.id;
+  history = []; affinity = 0;
+  saveStore(); applyCfg(); closeSidebar();
+  setEmotion("开心");
+  typeText("新对话开始啦～" + cfg.name + "在这里等你哦。");
+  toast("已新建对话");
+}
+function deleteSession(id) {
+  const idx = sessions.findIndex(x => x.id === id);
+  if (idx < 0) return;
+  sessions.splice(idx, 1);
+  if (id === curSid) {
+    if (sessions.length) {
+      curSid = sessions[sessions.length - 1].id;
+      const s = sessions[sessions.length - 1];
+      history = (s.msgs || []).slice();
+      affinity = (typeof s.affinity === "number") ? s.affinity : 0;
+      applyCfg(); showSessionLast();
+    } else {
+      const s = { id: Date.now(), title: "新对话",
+        date: new Date().toLocaleString("zh-CN", { hour12: false }),
+        msgs: [], affinity: 0 };
+      sessions.push(s); curSid = s.id;
+      history = []; affinity = 0;
+      applyCfg();
+      setEmotion("开心");
+      typeText("新对话开始啦～" + cfg.name + "在这里等你哦。");
+    }
+  }
+  saveStore(); renderSessions();
+  toast("对话已删除");
+}
+$("btn-sessions").onclick = openSidebar;
+$("sb-close").onclick = closeSidebar;
+$("sidebar-mask").onclick = closeSidebar;
+$("sb-new").onclick = newSession;
 
 // ============ 事件绑定 ============
 $("btn-send").onclick = send;
@@ -1381,7 +1541,7 @@ $("btn-save").onclick = () => {
 function clearAll() {
   history = []; affinity = 0; saveStore(); applyCfg();
   typeText("我们重新开始吧，" + cfg.username + "～");
-  toast("对话已清空");
+  toast("当前对话已清空");
 }
 $("btn-clear").onclick = clearAll;
 $("btn-clear-chat").onclick = clearAll;
@@ -1539,11 +1699,7 @@ if (window.visualViewport) {
 // 启动
 loadStore();
 if (history.length) {
-  const last = history[history.length - 1];
-  $("char-name").textContent = "✦ " + (last.role === "user" ? cfg.username : cfg.name);
-  fullText = last.content;
-  $("dialog-text").innerHTML = ""; $("dialog-text").appendChild(document.createTextNode(last.content));
-  setEmotion("平静");
+  showSessionLast();
 } else {
   setEmotion("开心");
   typeText("欢迎来到 Lycheei chat～点击「设置」填好 API Key，点「工作台」换立绘和背景，聊过的对话还能在「讲故事」里回放哦！");
