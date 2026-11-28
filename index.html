@@ -129,6 +129,10 @@
     font-family: inherit;
   }
   #user-input:focus { border-color: var(--primary); }
+  #user-avatar { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; flex: none;
+    border: 2px solid rgba(255,255,255,.4); box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+  body.light #user-avatar { border-color: rgba(0,0,0,.2); }
+  .preset-chips .chip.active { background: var(--accent); color: #1a1a2e; border-color: var(--accent); }
   .btn {
     background: linear-gradient(135deg, var(--primary-dark), var(--primary));
     color: #fff;
@@ -383,6 +387,7 @@
     <div id="char-name">✦</div>
     <div id="dialog-text">点击「设置」填入 API Key，然后开始对话吧！<span class="cursor">▌</span></div>
     <div id="input-row">
+      <img id="user-avatar" alt="主角立绘" style="display:none">
       <textarea id="user-input" rows="1" placeholder="输入你想说的话…（Enter 发送）"></textarea>
       <button class="btn" id="btn-send">发送</button>
     </div>
@@ -418,6 +423,9 @@
     <input type="text" id="cfg-model" placeholder="deepseek-chat">
 
     <h3>角色</h3>
+    <label>角色列表（点击切换当前角色，「＋」新建）</label>
+    <div class="preset-chips" id="char-chips"></div>
+    <div style="margin-top:6px"><button class="btn ghost small" id="btn-char-delete">删除当前角色</button></div>
     <label>角色名</label>
     <input type="text" id="cfg-name" placeholder="雪音">
     <label>角色人设（System Prompt）</label>
@@ -427,8 +435,21 @@
       <span class="chip" data-preset="1">高冷学姐</span>
       <span class="chip" data-preset="2">傲娇妹妹</span>
     </div>
-    <label>你的名字</label>
+    <div style="margin-top:8px;font-size:.9rem">当前角色音色：<span id="char-voice-name" style="color:var(--accent)"></span></div>
+    <button class="btn ghost small" id="btn-char-voice" style="margin-top:6px">为当前角色选音色</button>
+    <label style="margin-top:14px">你的名字（主角）</label>
     <input type="text" id="cfg-username" placeholder="主角">
+    <label>主角立绘（显示在输入框旁，可选）</label>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <img id="user-avatar-preview" style="height:48px;width:48px;border-radius:50%;object-fit:cover;background:rgba(255,255,255,.1)">
+      <input type="file" id="cfg-usersprite" accept="image/*" style="flex:1">
+      <button class="btn ghost small" id="btn-usersprite-clear">清除</button>
+    </div>
+    <label>主角音色（朗读主角台词用）：<span id="user-voice-name" style="color:var(--accent)"></span></label>
+    <button class="btn ghost small" id="btn-user-voice" style="margin-top:6px">为主角选音色</button>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
+      <input type="checkbox" id="cfg-speakuser"> 朗读主角台词（用主角音色）
+    </label>
 
     <h3>角色立绘与背景</h3>
     <button class="btn small" id="btn-open-workbench" style="margin-top:6px">打开形象工作台（立绘 / 背景上传与切换）</button>
@@ -586,6 +607,8 @@
         <span class="wb-tab" data-tab="bg">背景图</span>
       </div>
       <div class="wb-body" id="wb-sprite">
+        <label>正在编辑的角色（立绘与音色按角色分开保存）</label>
+        <div class="preset-chips" id="wb-char-chips"></div>
         <label>当前立绘预览</label>
         <img id="wb-sprite-preview" style="height:120px;border-radius:10px;background:rgba(255,255,255,.06);padding:4px">
         <label style="margin-top:14px">内置立绘（点击切换，Q版 + 6 套服装）</label>
@@ -629,7 +652,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.8.1";
+const APP_VERSION = "1.9.0";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -655,6 +678,13 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.9.0", date: "2026-11-28", items: [
+    "新增多角色系统：可创建多个角色，各自独立的人设、音色与立绘",
+    "多角色同场对话：AI 可让其他角色插话，每句台词用对应角色的声音朗读",
+    "主角设置：主角立绘（输入框旁显示）、主角专属音色、可选朗读主角台词",
+    "设置页角色 chips 一键切换 / 新建 / 删除，工作台立绘按角色分开编辑",
+    "旧配置自动迁移为第一个角色，聊天记录与音色设置不丢失"
+  ]},
   { ver: "1.8.1", date: "2026-11-28", items: [
     "修复「设置音源失败：MediaPlayer 空指针」——播放前释放旧播放器后未新建实例"
   ]},
@@ -843,6 +873,8 @@ let cfg = {
   sprites: null,   // {normal, happy, shy, angry, sad, surprised} -> dataURL
   ttsProvider: "fish",
   fishKey: "", fishVoice: "", fishVoiceName: "", fishModel: "s2.1-pro-free", fishProxy: "",
+  userSprite: "", userVoice: "", userVoiceName: "", speakUser: false,
+  characters: null, activeCharId: null,   // 多角色: [{id,name,persona,voiceId,voiceName,spriteStyle,sprites}]
   theme: "dark", fontSize: 1.12, typewriter: true, updatesUrl: "",
   repo: ""
 };
@@ -854,6 +886,44 @@ let curSid = null;      // 当前会话 id
 let typing = false, typeTimer = null, fullText = "";
 
 const $ = id => document.getElementById(id);
+
+// ============ 多角色 ============
+function activeChar() { return cfg.characters.find(c => c.id === cfg.activeCharId) || cfg.characters[0]; }
+function syncActiveToCfg() {
+  const c = activeChar();
+  cfg.name = c.name; cfg.persona = c.persona; cfg.spriteStyle = c.spriteStyle || "chibi";
+  cfg.sprites = c.sprites || null; cfg.fishVoice = c.voiceId || ""; cfg.fishVoiceName = c.voiceName || "";
+}
+function pushActiveFromCfg() {
+  const c = activeChar();
+  c.name = cfg.name; c.persona = cfg.persona; c.spriteStyle = cfg.spriteStyle;
+  c.sprites = cfg.sprites; c.voiceId = cfg.fishVoice; c.voiceName = cfg.fishVoiceName;
+}
+function renderCharChips() {
+  const box = $("char-chips"); if (!box) return;
+  box.innerHTML = "";
+  cfg.characters.forEach(c => {
+    const s = document.createElement("span");
+    s.className = "chip" + (c.id === cfg.activeCharId ? " active" : "");
+    s.textContent = c.name || "未命名";
+    s.onclick = () => {
+      pushActiveFromCfg(); cfg.activeCharId = c.id; syncActiveToCfg();
+      saveStore(); applyCfg();
+      toast("已切换角色: " + c.name);
+    };
+    box.appendChild(s);
+  });
+  const add = document.createElement("span");
+  add.className = "chip"; add.textContent = "＋ 新角色";
+  add.onclick = () => {
+    pushActiveFromCfg();
+    const nc = { id: Date.now(), name: "新角色", persona: "", voiceId: "", voiceName: "", spriteStyle: "chibi", sprites: null };
+    cfg.characters.push(nc); cfg.activeCharId = nc.id; syncActiveToCfg();
+    saveStore(); applyCfg();
+    toast("已创建新角色，在下方填写名字与人设，再为 TA 选音色");
+  };
+  box.appendChild(add);
+}
 
 // ============ 初始化 ============
 function loadStore() {
@@ -867,6 +937,15 @@ function loadStore() {
   // 旧默认角色迁移：小樱 -> 织烟
   if (cfg.name === "小樱") cfg.name = "织烟";
   if (cfg.persona && cfg.persona.indexOf("你是小樱") === 0) cfg.persona = PRESETS[0].persona;
+  // 多角色迁移：旧单角色配置 -> characters[0]
+  if (!Array.isArray(cfg.characters) || !cfg.characters.length) {
+    cfg.characters = [{ id: 1, name: cfg.name || "织烟", persona: cfg.persona || PRESETS[0].persona,
+      voiceId: cfg.fishVoice || "", voiceName: cfg.fishVoiceName || "",
+      spriteStyle: cfg.spriteStyle || "chibi", sprites: cfg.sprites || null }];
+    cfg.activeCharId = 1;
+  }
+  if (!cfg.characters.find(c => c.id === cfg.activeCharId)) cfg.activeCharId = cfg.characters[0].id;
+  syncActiveToCfg();
   loadSessions();
   applyCfg();
 }
@@ -889,6 +968,7 @@ function loadSessions() {
 }
 function saveStore() {
   try {
+    pushActiveFromCfg();
     const cur = sessions.find(x => x.id === curSid);
     if (cur) { cur.msgs = history.slice(-60); cur.affinity = affinity; }
     localStorage.setItem("shinsekai_lite_cfg", JSON.stringify(cfg));
@@ -936,6 +1016,14 @@ function applyCfg() {
   $("cfg-repo").value = cfg.repo;
   $("about-version").textContent = "v" + APP_VERSION; $("about-date").textContent = BUILD_DATE;
   $("about-env").textContent = (typeof IS_NATIVE !== "undefined" && IS_NATIVE) ? "APK 原生" : "网页浏览器";
+  // 多角色与主角
+  renderCharChips();
+  $("char-voice-name").textContent = cfg.fishVoiceName ? "已选: " + cfg.fishVoiceName : "未设置";
+  $("user-voice-name").textContent = cfg.userVoiceName ? "已选: " + cfg.userVoiceName : "未设置";
+  $("cfg-speakuser").checked = !!cfg.speakUser;
+  const ua = $("user-avatar"), uap = $("user-avatar-preview");
+  if (cfg.userSprite) { ua.src = cfg.userSprite; ua.style.display = ""; uap.src = cfg.userSprite; }
+  else { ua.style.display = "none"; uap.removeAttribute("src"); }
   document.body.classList.toggle("light", cfg.theme === "light");
   document.documentElement.style.setProperty("--dlg-font", cfg.fontSize + "rem");
   toggleTtsUI();
@@ -1086,8 +1174,48 @@ let fishAudio = null, fishPreview = null;
 
 function speak(text, emo) {
   if (!cfg.ttsOn) return;
-  if (cfg.ttsProvider === "fish" && cfg.fishKey) speakFish(text, emo);
+  if (cfg.ttsProvider === "fish" && cfg.fishKey) speakScript(text, emo);
   else speakBrowser(text);
+}
+// ============ 多角色台词朗读 ============
+// 把 AI 回复按「角色名：台词」解析成 [{name, text}]，无前缀的行归主角色
+function parseSpeakers(text) {
+  const names = cfg.characters.map(c => c.name).filter(Boolean);
+  const groups = [];
+  (text || "").split(/\n+/).forEach(ln0 => {
+    const ln = ln0.trim(); if (!ln) return;
+    const m = ln.match(/^([^：:]{1,10})[：:]\s*(.*)$/);
+    if (m && (names.includes(m[1]) || m[1] === cfg.username)) {
+      groups.push({ name: m[1], text: m[2] || "" });
+    } else if (groups.length) {
+      groups[groups.length - 1].text += " " + ln;
+    } else {
+      groups.push({ name: cfg.name, text: ln });
+    }
+  });
+  return groups;
+}
+// 多角色调度：主角色用其音色+情绪标签，配角用各自音色，主角台词按设置朗读
+async function speakScript(text, emo, onEnd) {
+  let groups;
+  try { groups = parseSpeakers(text); } catch (e) { groups = [{ name: cfg.name, text }]; }
+  const queue = groups.filter(g => {
+    if (g.name === cfg.username) return !!cfg.speakUser && !!cfg.userVoice;
+    if (g.name === cfg.name) return true;
+    const ch = cfg.characters.find(c => c.name === g.name);
+    return !!(ch && ch.voiceId);   // 没配音色的配角不出声
+  });
+  if (!queue.length) { if (onEnd) onEnd(); return; }
+  // 只有主角色自己 → 原有单角色链路（整段流式）
+  if (queue.length === 1 && queue[0].name === cfg.name) { await speakFish(text, emo, onEnd); return; }
+  for (let i = 0; i < queue.length; i++) {
+    const g = queue[i];
+    const isUser = g.name === cfg.username;
+    const vid = isUser ? cfg.userVoice : cfg.characters.find(c => c.name === g.name).voiceId;
+    const last = i === queue.length - 1;
+    // 情绪语气标签只加主角色；其他角色用平静语气
+    await speakFish(g.text, (g.name === cfg.name) ? emo : "平静", last ? onEnd : null, vid);
+  }
 }
 function speakBrowser(text) {
   if (!window.speechSynthesis) return;
@@ -1139,11 +1267,12 @@ function splitSegments(text) {
   });
   return out.filter(x => x.trim());
 }
-async function speakFish(text, emo, onEnd) {
-  // 语音只读台词，旁白（括号内容）不读
+async function speakFish(text, emo, onEnd, voiceId) {
+  // 语音只读台词，旁白（括号内容）不读；voiceId 可指定角色音色（多角色）
   const spoken = stripNarration(text);
   const tag = FISH_TAGS[emo];
   if (!spoken) { if (onEnd) onEnd(); return; }
+  const vId = voiceId || cfg.fishVoice || "";
   // APK 原生通道：首选整段流式播放（一次合成、情绪语调连贯、边合成边播），失败退回分句流水线
   if (IS_NATIVE) {
     const plugin = window.Capacitor.Plugins.FishTTS;
@@ -1153,7 +1282,7 @@ async function speakFish(text, emo, onEnd) {
       return;
     }
     const fullText = tag ? "[" + tag + "] " + spoken : spoken;
-    const opts = t => ({ text: t, apiKey: cfg.fishKey, model: cfg.fishModel || "s2.1-pro-free", voiceId: cfg.fishVoice || "" });
+    const opts = t => ({ text: t, apiKey: cfg.fishKey, model: cfg.fishModel || "s2.1-pro-free", voiceId: vId });
     const doneWait = ms => new Promise(res => {
       fishDoneCb = res;
       setTimeout(() => { if (fishDoneCb === res) { fishDoneCb = null; res(); } }, ms);
@@ -1250,7 +1379,7 @@ async function speakFish(text, emo, onEnd) {
         "Content-Type": "application/json",
         "model": cfg.fishModel || "s2.1-pro-free"
       },
-      body: JSON.stringify({ text: tag ? "[" + tag + "] " + spoken : spoken, reference_id: cfg.fishVoice || undefined, format: "mp3" }),
+      body: JSON.stringify({ text: tag ? "[" + tag + "] " + spoken : spoken, reference_id: vId || undefined, format: "mp3" }),
       signal: ctrl.signal
     });
     clearTimeout(timer);
@@ -1267,7 +1396,7 @@ async function speakFish(text, emo, onEnd) {
       return;
     }
     lastFishBlob = blob;
-    playFishBlob(blob, onEnd);
+    await playFishBlob(blob, onEnd);
   } catch (e) {
     if (e.name === "AbortError") {
       showError("语音请求超时", "30 秒内未收到 Fish Audio 响应。\n排查建议: 检查网络是否能访问 api.fish.audio；若在网页版使用，确认代理地址可用。");
@@ -1280,13 +1409,18 @@ async function speakFish(text, emo, onEnd) {
 }
 let lastFishBlob = null;
 function playFishBlob(blob, onEnd) {
-  fishAudio = new Audio(URL.createObjectURL(blob));
-  if (onEnd) { fishAudio.onended = onEnd; fishAudio.onerror = onEnd; }
-  fishAudio.play().catch(() => {
-    // 自动播放被系统拦截（脱离了用户手势），给出点击重播入口
-    const btn = $("tts-replay");
-    btn.style.display = "flex";
-    toast("网页版被拦截自动播放：点「播放语音」即可出声；想要自动出声请安装 APK 版");
+  // 返回 Promise：网页通道可串行等待播放完成（多角色逐个朗读用）
+  return new Promise(resolve => {
+    fishAudio = new Audio(URL.createObjectURL(blob));
+    fishAudio.onended = () => { if (onEnd) onEnd(); resolve(); };
+    fishAudio.onerror = () => { if (onEnd) onEnd(); resolve(); };
+    fishAudio.play().catch(() => {
+      // 自动播放被系统拦截（脱离了用户手势），给出点击重播入口
+      const btn = $("tts-replay");
+      btn.style.display = "flex";
+      toast("网页版被拦截自动播放：点「播放语音」即可出声；想要自动出声请安装 APK 版");
+      resolve();
+    });
   });
 }
 function stopFishAudio() {
@@ -1333,10 +1467,15 @@ function voiceCard(v) {
   const btnUse = document.createElement("button");
   btnUse.className = "btn small"; btnUse.textContent = "选用";
   btnUse.onclick = () => {
-    cfg.fishVoice = v._id; cfg.fishVoiceName = v.title || v._id;
+    if (vpTarget === "user") {
+      cfg.userVoice = v._id; cfg.userVoiceName = v.title || v._id;
+    } else {
+      const c = activeChar(); c.voiceId = v._id; c.voiceName = v.title || v._id;
+      syncActiveToCfg();
+    }
     saveStore(); applyCfg();
     $("voice-picker").classList.remove("show");
-    toast("音色已选用: " + cfg.fishVoiceName);
+    toast("音色已选用: " + (v.title || v._id));
   };
   acts.appendChild(btnPlay); acts.appendChild(btnUse);
   d.appendChild(info); d.appendChild(acts);
@@ -1362,10 +1501,15 @@ async function vpLoad(reset) {
     }
   }
 }
-$("btn-voice-picker").onclick = () => {
+let vpTarget = "char";   // 音色写入目标："char" = 当前角色, "user" = 主角
+function openVoicePicker(target) {
+  vpTarget = target;
   if (!cfg.fishKey) { showError("缺少 API Key", "使用音色库前请先填写 Fish Audio API Key 并保存设置。"); return; }
   $("voice-picker").classList.add("show"); vpLoad(true);
-};
+}
+$("btn-voice-picker").onclick = () => openVoicePicker("char");
+$("btn-char-voice").onclick = () => openVoicePicker("char");
+$("btn-user-voice").onclick = () => openVoicePicker("user");
 $("btn-test-tts").onclick = () => {
   if (!cfg.fishKey) { showError("缺少 API Key", "请先在上方「Fish Audio API Key」输入框填入 Key，并点击底部「保存设置」。"); return; }
   toast("正在生成测试语音…（失败会弹出详细原因）");
@@ -1374,6 +1518,36 @@ $("btn-test-tts").onclick = () => {
 $("tts-replay").onclick = () => {
   $("tts-replay").style.display = "none";
   if (lastFishBlob) playFishBlob(lastFishBlob);
+};
+// 主角立绘上传（压缩到 256px 存储）
+$("cfg-usersprite").onchange = e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const max = 256, sc = Math.min(1, max / Math.max(img.width, img.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc);
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      cfg.userSprite = cv.toDataURL("image/jpeg", .85);
+      saveStore(); applyCfg();
+      toast("主角立绘已设置");
+    };
+    img.src = rd.result;
+  };
+  rd.readAsDataURL(f);
+};
+$("btn-usersprite-clear").onclick = () => { cfg.userSprite = ""; saveStore(); applyCfg(); toast("已清除主角立绘"); };
+$("cfg-speakuser").onchange = e => { cfg.speakUser = e.target.checked; saveStore(); toast(cfg.speakUser ? "将朗读主角台词" : "不再朗读主角台词"); };
+$("btn-char-delete").onclick = () => {
+  if (cfg.characters.length <= 1) { toast("至少保留一个角色"); return; }
+  const c = activeChar();
+  if (!confirm("删除角色「" + (c.name || "未命名") + "」？其音色与立绘设置将一并删除，聊天记录保留。")) return;
+  cfg.characters = cfg.characters.filter(x => x.id !== c.id);
+  cfg.activeCharId = cfg.characters[0].id;
+  syncActiveToCfg(); saveStore(); applyCfg();
+  toast("角色已删除");
 };
 // 用户首次触摸时解锁音频通道（部分 WebView/浏览器要求手势解锁媒体播放）
 document.addEventListener("pointerdown", function unlockAudio() {
@@ -1388,14 +1562,22 @@ $("vp-more").onclick = () => vpLoad(false);
 
 // ============ LLM 调用 ============
 async function callLLM(userMsg) {
+  const others = cfg.characters.filter(c => c.id !== cfg.activeCharId && (c.name || "").trim() && (c.persona || "").trim());
   const sys = `你是「${cfg.name}」，一款 Galgame 角色扮演游戏中的角色，正在和「${cfg.username}」对话。
 
 【角色设定】
 ${cfg.persona}
-
+${others.length ? `
+【同场其他角色】
+${others.map(c => `・${c.name}：${c.persona}`).join("\n")}
+剧情需要时可以让上述角色少量插话，推动剧情。此时每一句角色台词都必须以「角色名：」开头标明说话人，例如：
+${cfg.name}：（台词）
+${others[0].name}：（台词）
+你自己的多数台词可以不加前缀；旁白和动作描写不加前缀。` : ""}
 【输出格式要求——必须严格遵守】
 每次回复的第一行必须是情绪标签，只能是这几个之一：[${EMOTIONS.join("/")}]（带方括号）。
 第二行开始是角色的台词，台词要口语化、有 Galgame 味道，长度 30~120 字，可以带一点动作描写（用括号）。
+不要替「${cfg.username}」说话，不要出现以「${cfg.username}：」开头的行（主角的话由玩家自己说）。
 不要出戏，不要提及你是 AI 或模型。`;
 
   const msgs = [{ role: "system", content: sys }];
@@ -1672,6 +1854,15 @@ function switchWbTab(tab) {
 }
 document.querySelectorAll(".wb-tab").forEach(t => t.onclick = () => switchWbTab(t.dataset.tab));
 function renderWorkbench() {
+  // 角色切换 chips
+  const wcc = $("wb-char-chips"); wcc.innerHTML = "";
+  cfg.characters.forEach(c => {
+    const s = document.createElement("span");
+    s.className = "chip" + (c.id === cfg.activeCharId ? " active" : "");
+    s.textContent = c.name || "未命名";
+    s.onclick = () => { pushActiveFromCfg(); cfg.activeCharId = c.id; syncActiveToCfg(); saveStore(); applyCfg(); renderWorkbench(); };
+    wcc.appendChild(s);
+  });
   const pv = $("wb-sprite-preview");
   if (cfg.sprites && cfg.sprites.normal) { pv.src = cfg.sprites.normal; pv.style.display = ""; }
   else { pv.src = getSpriteSrc(); pv.style.display = ""; }
