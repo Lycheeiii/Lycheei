@@ -36,17 +36,21 @@
   body.light #vp-lang { border-color: rgba(90,60,110,.3); }
   body.light #clouds { opacity: .7; }
   * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
   body {
     font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
     background: var(--bg-dark);
     color: var(--text);
-    height: 100vh;
-    overflow: hidden;
   }
   /* ===== 舞台 ===== */
   #stage {
     position: relative;
-    height: 100vh;
+    height: 100%;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     transition: background 1.2s ease;
@@ -61,10 +65,10 @@
   /* 立绘区 */
   #sprite-wrap {
     position: absolute;
-    bottom: 28vh;
+    bottom: 28%;
     left: 50%;
     transform: translateX(-50%);
-    height: 62vh;
+    height: 62%;
     transition: filter .5s, transform .3s;
     filter: drop-shadow(0 10px 30px rgba(0,0,0,.4));
   }
@@ -79,7 +83,7 @@
   /* 对话框 */
   #dialog-box {
     position: absolute;
-    bottom: 2.5vh;
+    bottom: 2.5%;
     left: 50%;
     transform: translateX(-50%);
     width: min(920px, 94vw);
@@ -179,7 +183,7 @@
     position: absolute;
     top: 0; right: -420px;
     width: min(400px, 92vw);
-    height: 100vh;
+    height: 100%;
     background: var(--panel);
     border-left: 1px solid rgba(232,164,200,.3);
     z-index: 50;
@@ -222,7 +226,7 @@
   }
   #toast {
     position: fixed;
-    bottom: 22vh; left: 50%;
+    bottom: 22%; left: 50%;
     transform: translateX(-50%);
     background: rgba(0,0,0,.75);
     color: #fff;
@@ -638,10 +642,14 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.5.1";
+const APP_VERSION = "1.5.2";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 const CHANGELOG = [
+  { ver: "1.5.2", date: "2026-11-28", items: [
+    "修复安卓键盘弹出/收起后页面出现大片黑色可滚动区域的问题（高度改用百分比实时跟随视口）",
+    "界面布局高度全面适配安卓 WebView 视口缩放"
+  ]},
   { ver: "1.5.1", date: "2026-11-28", items: [
     "修复 APK 语音无声的根因：CapacitorHttp 会破坏音频二进制响应，改用原生插件直连 Fish Audio 并播放",
     "新增错误详情弹窗：HTTP 状态码、服务器响应、网络错误全部展示，可一键复制",
@@ -1521,6 +1529,12 @@ $("btn-story-save-current").onclick = () => {
   saveStore(); renderStories(); $("story-title").value = "";
   toast("故事已收录");
 };
+
+// 视口尺寸变化（键盘弹出/收起、旋转）时复位滚动，避免页面停在溢出位置
+window.addEventListener("resize", () => { window.scrollTo(0, 0); document.body.scrollTop = 0; });
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", () => { window.scrollTo(0, 0); });
+}
 
 // 启动
 loadStore();
