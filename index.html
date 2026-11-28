@@ -422,6 +422,7 @@
     <input type="password" id="cfg-key" placeholder="sk-...">
     <label>模型 ID</label>
     <input type="text" id="cfg-model" placeholder="deepseek-chat">
+    <div style="margin-top:10px"><button class="btn small btn-save-local">保存设置</button></div>
 
     <h3>角色</h3>
     <label>角色列表（点击切换当前角色，「＋」新建）</label>
@@ -453,6 +454,7 @@
     <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
       <input type="checkbox" id="cfg-speakuser"> 朗读主角台词（用主角音色）
     </label>
+    <div style="margin-top:10px"><button class="btn small btn-save-local">保存设置</button></div>
 
     <h3>角色立绘与背景</h3>
     <button class="btn small" id="btn-open-workbench" style="margin-top:6px">打开形象工作台（立绘 / 背景上传与切换）</button>
@@ -506,6 +508,8 @@
       <input type="range" id="cfg-pitch" min="0.5" max="2" step="0.1" value="1.1">
     </div>
 
+    <div style="margin-top:14px"><button class="btn small btn-save-local">保存设置</button></div>
+
     <h3>演出</h3>
     <label>背景场景</label>
     <select id="cfg-scene">
@@ -516,6 +520,8 @@
       <option value="scene-custom-slot" disabled>我的自定义背景（在工作台管理）</option>
     </select>
     <button class="btn ghost small" id="btn-open-workbench2" style="margin-top:8px">上传自定义背景 / 管理立绘</button>
+
+    <div style="margin-top:14px"><button class="btn small btn-save-local">保存设置</button></div>
 
     <h3>外观</h3>
     <label>界面主题</label>
@@ -616,7 +622,7 @@
         <img id="wb-sprite-preview" style="height:120px;border-radius:10px;background:rgba(255,255,255,.06);padding:4px">
         <label style="margin-top:14px">内置立绘（点击切换，Q版 + 6 套服装）</label>
         <div class="bg-grid" id="sprite-builtin"></div>
-        <label style="margin-top:14px">上传立绘（可多选）——文件名含 开心/happy、害羞/shy、生气/angry、伤心/sad、惊讶/surprised、平静/normal 关键词的图自动绑定对应表情；其余第一张作为默认立绘</label>
+        <label style="margin-top:14px">上传立绘（可多选，自动去白底）——文件名含 开心/happy、害羞/shy、生气/angry、伤心/sad、惊讶/surprised、平静/normal 关键词的图自动绑定对应表情；其余第一张作为默认立绘</label>
         <input type="file" id="cfg-sprite" accept="image/*" multiple>
         <div style="margin-top:10px"><button class="btn ghost small" id="btn-sprite-reset">恢复默认立绘</button></div>
       </div>
@@ -655,7 +661,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.10.1";
+const APP_VERSION = "1.11.0";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -681,6 +687,11 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.11.0", date: "2026-11-28", items: [
+    "立绘上传自动去白底：内置抠图引擎（边缘洪泛填充 + 去白边），白底/浅色底图片直接变透明底",
+    "主角立绘上传同样自动去白底",
+    "设置页保存按钮分区块放置：AI 服务 / 角色 / 语音 / 演出 / 外观各区都有保存键，不用滚到底部"
+  ]},
   { ver: "1.10.1", date: "2026-11-28", items: [
     "修复对话语音开头读出一截英文/怪发音：不再向语音文本注入 [excited] 等英文情绪标签（部分模型会照着念出来）",
     "保险起见，语音文本开头残留的情绪标签（如 [开心]）也会自动剥掉"
@@ -1126,14 +1137,109 @@ function resizeImage(file, maxH = 1100) {
     reader.readAsDataURL(file);
   });
 }
+// ============ 立绘自动去白底 ============
+function loadImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = r.result;
+    };
+    r.onerror = reject;
+    r.readAsDataURL(file);
+  });
+}
+function dataURLToImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+// 边缘洪泛填充去纯色底（白底/浅色底均可），返回带透明的 webp dataURL；去得太狠返回 null
+function cutoutImage(img) {
+  const max = 1024;
+  const scale = Math.min(1, max / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d");
+  ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h);
+  const px = d.data;
+  // 背景色取四角均值
+  let br = 0, bg = 0, bb = 0;
+  [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].forEach(([x, y]) => {
+    const i = (y * w + x) * 4; br += px[i]; bg += px[i + 1]; bb += px[i + 2];
+  });
+  br /= 4; bg /= 4; bb /= 4;
+  const dist2 = i => { const dr = px[i] - br, dg = px[i + 1] - bg, db = px[i + 2] - bb; return dr * dr + dg * dg + db * db; };
+  const T = 28 * 28;
+  const visited = new Uint8Array(w * h);
+  const stack = [];
+  const push = p => { if (!visited[p]) { visited[p] = 1; stack.push(p); } };
+  for (let x = 0; x < w; x++) {
+    if (dist2(x * 4) < T) push(x);
+    if (dist2(((h - 1) * w + x) * 4) < T) push((h - 1) * w + x);
+  }
+  for (let y = 0; y < h; y++) {
+    if (dist2(y * w * 4) < T) push(y * w);
+    if (dist2((y * w + w - 1) * 4) < T) push(y * w + w - 1);
+  }
+  while (stack.length) {
+    const p = stack.pop();
+    px[p * 4 + 3] = 0;
+    const x = p % w, y = (p - x) / w;
+    if (x > 0 && !visited[p - 1] && dist2((p - 1) * 4) < T) push(p - 1);
+    if (x < w - 1 && !visited[p + 1] && dist2((p + 1) * 4) < T) push(p + 1);
+    if (y > 0 && !visited[p - w] && dist2((p - w) * 4) < T) push(p - w);
+    if (y < h - 1 && !visited[p + w] && dist2((p + w) * 4) < T) push(p + w);
+  }
+  // 边缘收缩：紧贴透明区且仍接近背景色的像素一并去掉，消除白边
+  const aCopy = new Uint8Array(w * h);
+  for (let p = 0; p < w * h; p++) aCopy[p] = px[p * 4 + 3];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const p = y * w + x;
+    if (!aCopy[p]) continue;
+    const i = p * 4;
+    const dr = px[i] - br, dg = px[i + 1] - bg, db = px[i + 2] - bb;
+    if (dr * dr + dg * dg + db * db >= 40 * 40) continue;
+    let edge = (x === 0 || y === 0 || x === w - 1 || y === h - 1);
+    if (!edge) {
+      if (!aCopy[p - 1] || !aCopy[p + 1] || !aCopy[p - w] || !aCopy[p + w]) edge = true;
+    }
+    if (edge) px[i + 3] = 0;
+  }
+  let removed = 0;
+  for (let p = 0; p < w * h; p++) if (!px[p * 4 + 3]) removed++;
+  if (removed / (w * h) > 0.92) return null;   // 误判风险大（背景占比异常），交回原图
+  ctx.putImageData(d, 0, 0);
+  return c.toDataURL("image/webp", 0.85);
+}
+// 上传立绘统一处理：去底 + 缩放，失败回退普通缩放
+async function processSprite(file, cutout = true) {
+  const img = await loadImageFile(file);
+  if (cutout) {
+    const cut = cutoutImage(img);
+    if (cut) return cut;
+  }
+  const scale = Math.min(1, 1100 / Math.max(img.width, img.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/webp", 0.88);
+}
 $("cfg-sprite").addEventListener("change", async e => {
   const files = Array.from(e.target.files || []);
   if (!files.length) return;
-  toast("正在处理立绘…");
+  toast("正在处理立绘（自动去白底）…");
   const map = {}; let defaultURL = null; let bound = [];
   try {
     for (const f of files) {
-      const url = await resizeImage(f);
+      const url = await processSprite(f);
       const emo = matchEmotion(f.name);
       if (emo) { map[emo] = url; bound.push(f.name + " → " + emo); }
       else if (!defaultURL) defaultURL = url;
@@ -1142,7 +1248,7 @@ $("cfg-sprite").addEventListener("change", async e => {
     if (!map.normal) { toast("未识别到可用立绘"); return; }
     cfg.sprites = map;
     saveStore(); applySprite(); setEmotion("normal");
-    toast("立绘已导入 " + (bound.length ? `（表情绑定: ${bound.join(", ")}）` : "（未绑定表情，全部使用默认图）"));
+    toast("立绘已导入（已去白底）" + (bound.length ? `（表情绑定: ${bound.join(", ")}）` : ""));
   } catch (err) {
     toast("立绘导入失败: " + err.message);
   }
@@ -1536,24 +1642,23 @@ $("tts-replay").onclick = () => {
   $("tts-replay").style.display = "none";
   if (lastFishBlob) playFishBlob(lastFishBlob);
 };
-// 主角立绘上传（压缩到 256px 存储）
-$("cfg-usersprite").onchange = e => {
+// 主角立绘上传（自动去白底 + 压缩到 256px 存储）
+$("cfg-usersprite").onchange = async e => {
   const f = e.target.files && e.target.files[0]; if (!f) return;
-  const rd = new FileReader();
-  rd.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      const max = 256, sc = Math.min(1, max / Math.max(img.width, img.height));
-      const cv = document.createElement("canvas");
-      cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc);
-      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
-      cfg.userSprite = cv.toDataURL("image/jpeg", .85);
-      saveStore(); applyCfg();
-      toast("主角立绘已设置");
-    };
-    img.src = rd.result;
-  };
-  rd.readAsDataURL(f);
+  toast("正在处理主角立绘（自动去白底）…");
+  try {
+    const img = await loadImageFile(f);
+    const cut = cutoutImage(img);
+    const src = cut || await new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f); });
+    const im2 = await dataURLToImage(src);
+    const max = 256, sc = Math.min(1, max / Math.max(im2.width, im2.height));
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(im2.width * sc); cv.height = Math.round(im2.height * sc);
+    cv.getContext("2d").drawImage(im2, 0, 0, cv.width, cv.height);
+    cfg.userSprite = cv.toDataURL("image/webp", 0.85);
+    saveStore(); applyCfg();
+    toast(cut ? "主角立绘已设置（已去白底）" : "主角立绘已设置");
+  } catch (err) { toast("导入失败: " + (err.message || err)); }
 };
 $("btn-usersprite-clear").onclick = () => { cfg.userSprite = ""; saveStore(); applyCfg(); toast("已清除主角立绘"); };
 $("cfg-speakuser").onchange = e => { cfg.speakUser = e.target.checked; saveStore(); toast(cfg.speakUser ? "将朗读主角台词" : "不再朗读主角台词"); };
@@ -1818,7 +1923,7 @@ document.querySelectorAll(".chip").forEach(chip => {
   };
 });
 
-$("btn-save").onclick = () => {
+function saveSettings() {
   cfg = {
     ...cfg,
     url: $("cfg-url").value.trim() || cfg.url,
@@ -1841,9 +1946,10 @@ $("btn-save").onclick = () => {
     repo: $("cfg-repo").value.trim()
   };
   saveStore(); applyCfg();
-  $("settings").classList.remove("open");
-  toast("设置已保存 ");
-};
+  toast("设置已保存");
+}
+$("btn-save").onclick = () => { saveSettings(); $("settings").classList.remove("open"); };
+document.querySelectorAll(".btn-save-local").forEach(b => b.onclick = () => saveSettings());
 
 function clearAll() {
   history = []; affinity = 0; saveStore(); applyCfg();
