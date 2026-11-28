@@ -629,7 +629,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.7.4";
+const APP_VERSION = "1.7.5";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -655,6 +655,10 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.7.5", date: "2026-11-28", items: [
+    "修复分句流水线下响应错位导致的「响应不是音频（834字节乱码）」错误",
+    "每个语音请求独立新建连接，不再复用旧连接；附带 gzip 解压兜底"
+  ]},
   { ver: "1.7.4", date: "2026-11-28", items: [
     "修复 1.7.3 语音不播放：不再并发合成请求（免费接口会限流拒答），改为同一时刻单请求",
     "播放等待加入 20 秒超时兜底，事件丢失不会卡死；某句失败不影响已播部分"
