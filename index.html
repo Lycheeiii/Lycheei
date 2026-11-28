@@ -236,6 +236,18 @@
   }
   #toast.show { opacity: 1; }
 
+  /* 语音重播兜底按钮 */
+  #tts-replay {
+    display: none;
+    position: absolute; left: 50%; bottom: 170px; transform: translateX(-50%);
+    background: linear-gradient(135deg, #f472b6, #a78bfa);
+    color: #fff; font-size: .95rem; font-weight: 600;
+    padding: 12px 26px; border-radius: 999px;
+    box-shadow: 0 4px 18px rgba(244,114,182,.45);
+    cursor: pointer; z-index: 40; user-select: none;
+  }
+  #tts-replay:active { transform: translateX(-50%) scale(.96); }
+
   /* 音色选择器 */
   #voice-picker {
     position: absolute; inset: 0;
@@ -409,6 +421,7 @@
       <input type="text" id="cfg-fishvoice" placeholder="如 933563129e564b19a115bedd57b7406a">
       <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
         <button class="btn small" id="btn-voice-picker">🎵 音色库选音色</button>
+        <button class="btn ghost small" id="btn-test-tts">🔊 测试语音</button>
         <span id="fish-voice-name" style="font-size:.85rem;color:var(--accent)"></span>
       </div>
       <label>API 代理地址（仅网页版跨域时需要；APK 内直连无需填写）</label>
@@ -496,6 +509,7 @@
     <div id="changelog-list"></div>
   </div>
 
+  <div id="tts-replay">🔊 播放语音</div>
   <div id="toast"></div>
 
   <!-- 音色库选择器 -->
@@ -522,10 +536,15 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.4.2";
+const APP_VERSION = "1.4.3";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/shinsekai-lite"; // GitHub 仓库 owner/repo，发布后填入
 const CHANGELOG = [
+  { ver: "1.4.3", date: "2026-11-28", items: [
+    "🔊 修复：安卓端语音自动播放被系统拦截导致静音的问题",
+    "🔉 新增「🔊 测试语音」按钮（设置 → 语音），一键验证 TTS 是否可用",
+    "🔁 新增「播放语音」兜底按钮：自动播放被拦截时点一下即可出声"
+  ]},
   { ver: "1.4.2", date: "2026-11-28", items: [
     "🖼 更换全新启动图标（新角色贴纸版）",
     "🌐 网页版新增 favicon 图标"
@@ -892,8 +911,8 @@ async function speakFish(text, emo) {
       throw new Error(`Fish API ${res.status}: ${errText.slice(0, 160)}`);
     }
     const blob = await res.blob();
-    fishAudio = new Audio(URL.createObjectURL(blob));
-    fishAudio.play();
+    lastFishBlob = blob;
+    playFishBlob(blob);
   } catch (e) {
     if (e instanceof TypeError) {
       toast("TTS 连接失败：网页版直连 Fish Audio 会被跨域拦截，请在设置里填 API 代理地址；APK 版无需代理");
@@ -901,6 +920,16 @@ async function speakFish(text, emo) {
       toast("TTS 失败: " + e.message);
     }
   }
+}
+let lastFishBlob = null;
+function playFishBlob(blob) {
+  fishAudio = new Audio(URL.createObjectURL(blob));
+  fishAudio.play().catch(() => {
+    // 自动播放被系统拦截（脱离了用户手势），给出点击重播入口
+    const btn = $("tts-replay");
+    btn.style.display = "flex";
+    toast("系统拦截了自动播放，点屏幕上的「🔊 播放语音」按钮即可");
+  });
 }
 function stopFishAudio() {
   if (fishAudio) { fishAudio.pause(); fishAudio = null; }
@@ -968,6 +997,21 @@ async function vpLoad(reset) {
   }
 }
 $("btn-voice-picker").onclick = () => { $("voice-picker").classList.add("show"); vpLoad(true); };
+$("btn-test-tts").onclick = () => {
+  if (!cfg.fishKey) { toast("请先填写 Fish Audio API Key 并保存"); return; }
+  toast("正在生成测试语音…");
+  speakFish("你好呀，我是你的专属语音助手，很高兴见到你！", "开心");
+};
+$("tts-replay").onclick = () => {
+  $("tts-replay").style.display = "none";
+  if (lastFishBlob) playFishBlob(lastFishBlob);
+};
+// 用户首次触摸时解锁音频通道（部分 WebView/浏览器要求手势解锁媒体播放）
+document.addEventListener("pointerdown", function unlockAudio() {
+  const a = new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=");
+  a.volume = 0; a.play().catch(() => {});
+  document.removeEventListener("pointerdown", unlockAudio);
+}, { once: true });
 $("vp-close").onclick = () => { $("voice-picker").classList.remove("show"); if (fishPreview) fishPreview.pause(); };
 $("vp-search").onclick = () => vpLoad(true);
 $("vp-query").addEventListener("keydown", e => { if (e.key === "Enter") vpLoad(true); });
