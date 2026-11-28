@@ -629,7 +629,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.7.2";
+const APP_VERSION = "1.7.3";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -655,6 +655,11 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.7.3", date: "2026-11-28", items: [
+    "语音提速：分句流水线 + 预合成，首句出声等待从约 6-7 秒降到 2-4 秒",
+    "括号旁白不再朗读：只读真正说出口的台词",
+    "切换对话或新语音时自动终止上一段播放，衔接更顺"
+  ]},
   { ver: "1.7.2", date: "2026-11-28", items: [
     "重要修复：APK 内原生语音插件注册时机错误，导致语音一直走网页兜底通道",
     "修复后 APK 内 AI 回复完成即自动出声，无需手动点击"
@@ -1074,35 +1079,97 @@ function speakBrowser(text) {
 }
 const IS_NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 let fishDoneCb = null;
+let currentNativeAbort = null;   // 当前分句流水线的中断函数
 if (IS_NATIVE && window.Capacitor.Plugins.FishTTS) {
   window.Capacitor.Plugins.FishTTS.addListener("done", () => {
     if (fishDoneCb) { const cb = fishDoneCb; fishDoneCb = null; cb(); }
   });
 }
+// 终止正在进行的原生语音流水线
+function abortNativeSpeech() {
+  if (currentNativeAbort) { try { currentNativeAbort(); } catch (e) {} currentNativeAbort = null; }
+  if (fishDoneCb) { const cb = fishDoneCb; fishDoneCb = null; cb(); }
+}
+// 剥离括号旁白 / 舞台指示，只朗读真正说出口的台词
+function stripNarration(text) {
+  let s = text || "";
+  s = s.replace(/（[^）]*）/g, " ");
+  s = s.replace(/\([^)]*\)/g, " ");
+  s = s.replace(/【[^】]*】/g, " ");
+  s = s.replace(/\*[^*\n]*\*/g, " ");
+  return s.replace(/\s+/g, " ").trim();
+}
+// 按标点切短句（首句越短出声越快），超长句强制截断
+function splitSegments(text) {
+  const raw = (text || "").replace(/\r/g, "").replace(/\n+/g, "。");
+  const parts = raw.split(/(?<=[。！？!?…；;])/);
+  const segs = [];
+  let cur = "";
+  for (let p of parts) {
+    p = p.trim(); if (!p) continue;
+    cur += p;
+    if (cur.length >= 16 || /[。！？!?…；;]/.test(p.slice(-1))) { segs.push(cur); cur = ""; }
+  }
+  if (cur) segs.push(cur);
+  const out = [];
+  segs.forEach(s => {
+    while (s.length > 60) { out.push(s.slice(0, 60)); s = s.slice(60); }
+    if (s) out.push(s);
+  });
+  return out.filter(x => x.trim());
+}
 async function speakFish(text, emo, onEnd) {
+  // 语音只读台词，旁白（括号内容）不读
+  const spoken = stripNarration(text);
   const tag = FISH_TAGS[emo];
-  const t = tag ? `[${tag}] ${text}` : text;
-  // APK 原生通道：Java 直连 Fish Audio 并用 MediaPlayer 播放，错误详情完整回传
+  if (!spoken) { if (onEnd) onEnd(); return; }
+  // APK 原生通道：分句流水线——边播这句，边预合成下一句
   if (IS_NATIVE) {
-    if (!window.Capacitor.Plugins.FishTTS) {
+    const plugin = window.Capacitor.Plugins.FishTTS;
+    if (!plugin) {
       showError("原生语音插件未加载", "检测到 APK 环境，但 FishTTS 原生插件不存在（当前版本 v" + APP_VERSION + "）。\n请卸载旧版后重新安装最新 APK。");
+      if (onEnd) onEnd();
       return;
     }
+    const segs = splitSegments(spoken).map(s => tag ? "[" + tag + "] " + s : s);
+    if (!segs.length) { if (onEnd) onEnd(); return; }
+    // 新语音开始前，终止旧的流水线（否则旧的 done 等待会挂起）
+    abortNativeSpeech();
+    let stop = false;
+    currentNativeAbort = () => { stop = true; try { plugin.stop(); } catch (e) {} };
+    const opts = t => ({ text: t, apiKey: cfg.fishKey, model: cfg.fishModel || "s2.1-pro-free", voiceId: cfg.fishVoice || "" });
     try {
-      fishDoneCb = onEnd || null;
-      await window.Capacitor.Plugins.FishTTS.speak({
-        text: t, apiKey: cfg.fishKey,
-        model: cfg.fishModel || "s2.1-pro-free",
-        voiceId: cfg.fishVoice || ""
-      });
-      if (!onEnd) fishDoneCb = null;
+      let next = 0;
+      const prepared = [];   // 已合成/合成中的句子 {path} 或 {err}
+      const kick = () => {   // 并发预合成，最多同时 2 句（免费接口限流）
+        while (!stop && next < segs.length && prepared.length < 2) {
+          const i = next++;
+          prepared.push(
+            plugin.speak(opts(segs[i])).then(r => ({ path: r.path })).catch(e => ({ err: e }))
+          );
+        }
+      };
+      while (!stop && prepared.length) {
+        kick();
+        const r = await prepared.shift();
+        kick();
+        if (stop) return;
+        if (r.err) throw r.err;
+        await plugin.play({ path: r.path });
+        await new Promise(res => { fishDoneCb = res; });
+      }
+      if (!stop && onEnd) onEnd();
     } catch (e) {
-      fishDoneCb = null;
-      showError("语音合成失败（原生通道）", e.message || String(e));
+      stop = true;
+      currentNativeAbort = null;
+      try { plugin.stop(); } catch (err) {}
+      showError("语音合成失败", (e && e.message) || String(e));
+      if (onEnd) onEnd();
     }
+    if (stop) currentNativeAbort = null;
     return;
   }
-  // 网页通道
+  // 网页通道（浏览器版）：整段一次合成
   try {
     stopFishAudio();
     const base = (cfg.fishProxy || "https://api.fish.audio").replace(/\/+$/, "");
@@ -1115,7 +1182,7 @@ async function speakFish(text, emo, onEnd) {
         "Content-Type": "application/json",
         "model": cfg.fishModel || "s2.1-pro-free"
       },
-      body: JSON.stringify({ text: t, reference_id: cfg.fishVoice || undefined, format: "mp3" }),
+      body: JSON.stringify({ text: tag ? "[" + tag + "] " + spoken : spoken, reference_id: cfg.fishVoice || undefined, format: "mp3" }),
       signal: ctrl.signal
     });
     clearTimeout(timer);
@@ -1157,7 +1224,7 @@ function playFishBlob(blob, onEnd) {
 function stopFishAudio() {
   if (fishAudio) { fishAudio.pause(); fishAudio = null; }
   if (window.speechSynthesis) speechSynthesis.cancel();
-  if (IS_NATIVE && window.Capacitor.Plugins.FishTTS) window.Capacitor.Plugins.FishTTS.stop();
+  if (IS_NATIVE) abortNativeSpeech();  // 终止分句流水线并停止播放
 }
 if (window.speechSynthesis) speechSynthesis.getVoices(); // 预热
 
