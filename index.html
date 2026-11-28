@@ -629,7 +629,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.7.3";
+const APP_VERSION = "1.7.4";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -655,6 +655,10 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.7.4", date: "2026-11-28", items: [
+    "修复 1.7.3 语音不播放：不再并发合成请求（免费接口会限流拒答），改为同一时刻单请求",
+    "播放等待加入 20 秒超时兜底，事件丢失不会卡死；某句失败不影响已播部分"
+  ]},
   { ver: "1.7.3", date: "2026-11-28", items: [
     "语音提速：分句流水线 + 预合成，首句出声等待从约 6-7 秒降到 2-4 秒",
     "括号旁白不再朗读：只读真正说出口的台词",
@@ -1140,25 +1144,36 @@ async function speakFish(text, emo, onEnd) {
     const opts = t => ({ text: t, apiKey: cfg.fishKey, model: cfg.fishModel || "s2.1-pro-free", voiceId: cfg.fishVoice || "" });
     try {
       let next = 0;
-      const prepared = [];   // 已合成/合成中的句子 {path} 或 {err}
-      const kick = () => {   // 并发预合成，最多同时 2 句（免费接口限流）
-        while (!stop && next < segs.length && prepared.length < 2) {
+      let prepared = null;   // 下一句的合成 Promise（同一时刻只发 1 个请求，避免免费接口并发限流）
+      const kick = () => {
+        if (!stop && next < segs.length && !prepared) {
           const i = next++;
-          prepared.push(
-            plugin.speak(opts(segs[i])).then(r => ({ path: r.path })).catch(e => ({ err: e }))
-          );
+          prepared = plugin.speak(opts(segs[i])).then(r => ({ path: r.path })).catch(e => ({ err: e }));
         }
       };
-      while (!stop && prepared.length) {
+      const doneWait = () => new Promise(res => {
+        fishDoneCb = res;
+        setTimeout(() => { if (fishDoneCb === res) { fishDoneCb = null; res(); } }, 20000); // 超时兜底，避免事件丢失永久挂起
+      });
+      let played = 0, lastErr = null;
+      while (!stop && next < segs.length) {
         kick();
-        const r = await prepared.shift();
-        kick();
+        const r = await prepared;
+        prepared = null;
         if (stop) return;
-        if (r.err) throw r.err;
+        if (r.err) { lastErr = r.err; break; }
+        kick();          // 播这句的同时，预合成下一句（同一时刻仍只有 1 个网络请求）
         await plugin.play({ path: r.path });
-        await new Promise(res => { fishDoneCb = res; });
+        await doneWait();
+        played++;
       }
-      if (!stop && onEnd) onEnd();
+      if (stop) return;
+      if (lastErr && played === 0) {
+        showError("语音合成失败", (lastErr && lastErr.message) || String(lastErr));
+      } else if (lastErr) {
+        toast("后半段语音合成失败：" + ((lastErr && lastErr.message) || String(lastErr)));
+      }
+      if (onEnd) onEnd();
     } catch (e) {
       stop = true;
       currentNativeAbort = null;
