@@ -725,7 +725,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.12.0";
+const APP_VERSION = "1.12.1";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -751,6 +751,11 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.12.1", date: "2026-11-28", items: [
+    "修复故事播放「停止」无效：现在立即停掉正在朗读的音频，不再等当前句播完",
+    "播放器里每一行都可以点击，从任意进度开始播放（自动延续之前的场景、立绘与情绪）",
+    "回放/停止后主界面自动回到当前对话的最后一条，不再停留在故事结尾"
+  ]},
   { ver: "1.12.0", date: "2026-11-28", items: [
     "角色情绪状态标注在界面上：对话框情绪徽标（按情绪变色）+ 历史面板每条情绪标记",
     "语音情绪结合上下文：当次情绪为平静时自动沿用最近对话的情绪基调，回放也随剧情滚动",
@@ -1446,9 +1451,11 @@ if (IS_NATIVE && window.Capacitor.Plugins.FishTTS) {
   });
 }
 // 终止正在进行的原生语音流水线
+let speechStopSeq = 0;   // 外部停止计数：被叫停的语音用它识别自己已停止，静默退出不弹错误
 function abortNativeSpeech() {
   if (currentNativeAbort) { try { currentNativeAbort(); } catch (e) {} currentNativeAbort = null; }
   if (fishDoneCb) { const cb = fishDoneCb; fishDoneCb = null; cb(); }
+  speechStopSeq++;
 }
 // 剥离括号旁白 / 舞台指示，只朗读真正说出口的台词
 function stripNarration(text) {
@@ -1501,8 +1508,9 @@ async function speakFish(text, emo, onEnd, voiceId) {
       setTimeout(() => { if (fishDoneCb === res) { fishDoneCb = null; res(); } }, ms);
     });
     // 方案一：整段流式（fish stream:true 边合成边下发，本地代理转发给播放器）
+    abortNativeSpeech();
+    const mySeq = speechStopSeq;
     try {
-      abortNativeSpeech();
       let stop = false;
       currentNativeAbort = () => { stop = true; try { plugin.stop(); } catch (e) {} };
       const r = await plugin.stream(opts(fullText));
@@ -1510,23 +1518,25 @@ async function speakFish(text, emo, onEnd, voiceId) {
       const timeoutP = new Promise((_, rej) => setTimeout(() => rej(new Error("播放缓冲超时")), 25000));
       await Promise.race([playP, timeoutP]);
       const d = await doneWait(60000);
-      if (stop) return;
+      if (stop || speechStopSeq !== mySeq) return;
       if (d && d.error) throw new Error(d.error);
       currentNativeAbort = null;
       if (onEnd) onEnd();
       return;
     } catch (e1) {
-      // 流式不可用：清场后降级
+      // 流式不可用：清场后降级；若是被外部停止则直接结束，不再走兜底
       try { plugin.stop(); } catch (e) {}
+      if (speechStopSeq !== mySeq) return;
     }
     // 方案二（兜底）：分句流水线——边播这句，边预合成下一句
+    abortNativeSpeech();
+    const mySeq2 = speechStopSeq;
     try {
       // 过滤纯标点/无实义句子（如「……」），Fish 对退化输入会返回极小的坏音频
       const segs = splitSegments(spoken)
         .filter(s => /[\u4e00-\u9fa5a-zA-Z0-9]/.test(s))
         .map(withTag);
       if (!segs.length) { if (onEnd) onEnd(); return; }
-      abortNativeSpeech();
       let stop = false;
       currentNativeAbort = () => { stop = true; try { plugin.stop(); } catch (e) {} };
       let next = 0;
@@ -1538,14 +1548,14 @@ async function speakFish(text, emo, onEnd, voiceId) {
         }
       };
       let played = 0, errStreak = 0;
-      while (!stop && (next < segs.length || pending)) {
+      while (!stop && speechStopSeq === mySeq2 && (next < segs.length || pending)) {
         kick();
         if (!pending) break;
         let r = await pending.p;
-        if (stop) return;
+        if (stop || speechStopSeq !== mySeq2) return;
         if (r.err) {
           await new Promise(res => setTimeout(res, 600));
-          if (stop) return;
+          if (stop || speechStopSeq !== mySeq2) return;
           r = await plugin.speak(opts(pending.seg)).then(x => ({ path: x.path })).catch(e => ({ err: e }));
         }
         pending = null;
@@ -1565,14 +1575,20 @@ async function speakFish(text, emo, onEnd, voiceId) {
         }
         errStreak = 0;
         kick();
-        await plugin.play({ path: r.path });
+        try {
+          await plugin.play({ path: r.path });
+        } catch (pe) {
+          if (stop || speechStopSeq !== mySeq2) return;   // 停止导致的播放中断不算错误
+          throw pe;
+        }
         await doneWait(20000);
         played++;
       }
-      if (stop) return;
+      if (stop || speechStopSeq !== mySeq2) return;
       if (onEnd) onEnd();
     } catch (e) {
       try { plugin.stop(); } catch (err) {}
+      if (speechStopSeq !== mySeq2) { currentNativeAbort = null; return; }   // 被叫停：静默退出
       showError("语音合成失败", (e && e.message) || String(e));
       if (onEnd) onEnd();
     }
@@ -2287,13 +2303,17 @@ async function speakStoryMsg(m, ctxEmo) {
     }
   } catch (e) { /* 单条失败不中断回放 */ }
 }
-async function playStory(story) {
-  if (storyPlaying) { toast("已有故事在播放，请先停止"); return; }
+async function playStory(story, startIndex = 0) {
+  if (storyPlaying) {
+    requestStopStory();
+    await new Promise(r => setTimeout(r, 1500));
+    if (storyPlaying) { toast("当前播放还没停下，稍后再试"); return; }
+  }
   storyPlaying = true; storyAbort = false;
   lastStory = story;
   const savedScene = cfg.scene;
   if (story.scene) { cfg.scene = story.scene; applyScene(); }
-  // 打开有声小说播放器弹窗，把每条消息渲染成一行
+  // 打开有声小说播放器弹窗，把每条消息渲染成一行（可点击跳转进度）
   $("sp-title-text").textContent = "▶ " + story.title;
   const list = $("sp-list"); list.innerHTML = "";
   const rows = [];
@@ -2304,12 +2324,22 @@ async function playStory(story) {
     b.textContent = who + " · " + (m.emo || "平静");
     d.appendChild(b);
     d.appendChild(document.createTextNode(m.content));
+    d.onclick = () => jumpStoryTo(rows.indexOf(d));
     list.appendChild(d); rows.push(d);
   });
   $("story-player").classList.add("show");
+  // 从中间开始播放：先应用 startIndex 之前最后一次打帧的状态
   const items = story.msgs || [];
+  let preFrame = null;
+  if (startIndex > 0) {
+    const preScene = story.scene || cfg.scene;
+    for (let k = 0; k < startIndex; k++) if (items[k] && items[k].frame) preFrame = items[k].frame;
+    if (preFrame) applyFrame(preFrame);
+    else { cfg.scene = preScene; applyScene(); }
+  }
   let rollEmo = null;   // 滚动上下文情绪：随剧情推进更新
-  for (let i = 0; i < items.length; i++) {
+  for (let k = 0; k < startIndex; k++) if (items[k] && items[k].emo && items[k].emo !== "平静") rollEmo = items[k].emo;
+  for (let i = startIndex; i < items.length; i++) {
     if (storyAbort) break;
     const m = items[i];
     rows.forEach((el, idx) => { el.classList.toggle("playing", idx === i); el.classList.toggle("done", idx < i); });
@@ -2324,9 +2354,29 @@ async function playStory(story) {
   }
   storyPlaying = false;
   rows.forEach(el => { el.classList.remove("playing"); el.classList.toggle("done", !storyAbort); });
-  // 还原现场
+  // 还原现场：场景/立绘 + 主界面回到当前对话的最后一条
   cfg.scene = savedScene; applyScene(); applySprite();
-  if (!storyAbort) { $("char-name").textContent = "✦ " + cfg.name; typeText("（故事讲完啦～还想再听一遍吗？）"); }
+  showSessionLast();
+  if (storyAbort) return;   // 手动停止：播放器保留，可点击任意一行继续播放
+  $("story-player").classList.remove("show");
+  typeText("（故事讲完啦～还想再听一遍吗？）");
+}
+// 停止故事播放：置标志 + 立刻停掉正在播的音频
+function requestStopStory() {
+  storyAbort = true;
+  try { if (IS_NATIVE && window.Capacitor.Plugins.FishTTS) window.Capacitor.Plugins.FishTTS.stop(); } catch (e) {}
+  stopFishAudio();
+}
+// 点击播放器里的某一行，跳转到该进度播放
+function jumpStoryTo(i) {
+  if (!lastStory || i < 0) return;
+  if (storyPlaying) {
+    requestStopStory();
+    toast("跳转到第 " + (i + 1) + " 句");
+    setTimeout(() => playStory(lastStory, i), 1600);
+  } else {
+    playStory(lastStory, i);
+  }
 }
 // 下载整段故事语音：逐段合成 → 拼接 → 分享/保存
 async function downloadStoryAudio(story) {
@@ -2417,11 +2467,11 @@ function renderStories() {
 }
 $("btn-story").onclick = () => { renderStories(); $("story-panel").classList.add("show"); };
 $("btn-close-story").onclick = () => $("story-panel").classList.remove("show");
-$("btn-story-stop").onclick = () => { storyAbort = true; toast("已停止播放"); };
+$("btn-story-stop").onclick = () => { requestStopStory(); toast("已停止播放"); };
 
 // ============ 有声小说播放器（底部弹层） ============
-$("sp-stop").onclick = () => { storyAbort = true; toast("已停止播放"); };
-$("sp-close").onclick = () => { storyAbort = true; $("story-player").classList.remove("show"); };
+$("sp-stop").onclick = () => { requestStopStory(); toast("已停止播放"); };
+$("sp-close").onclick = () => { requestStopStory(); $("story-player").classList.remove("show"); };
 $("sp-download").onclick = () => downloadStoryAudio(lastStory);
 $("btn-story-save-current").onclick = () => {
   const msgs = history.filter(h => h.content).map(h => ({ role: h.role, content: h.content, emo: h.emo || "平静", frame: h.frame || null }));
