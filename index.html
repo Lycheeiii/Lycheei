@@ -629,7 +629,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.7.1";
+const APP_VERSION = "1.7.2";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -655,6 +655,10 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.7.2", date: "2026-11-28", items: [
+    "重要修复：APK 内原生语音插件注册时机错误，导致语音一直走网页兜底通道",
+    "修复后 APK 内 AI 回复完成即自动出声，无需手动点击"
+  ]},
   { ver: "1.7.1", date: "2026-11-28", items: [
     "设置-关于里显示运行环境（APK 原生 / 网页浏览器）",
     "语音走网页兜底时提示更明确：网页版需点「播放语音」，APK 版自动出声"
