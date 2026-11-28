@@ -629,7 +629,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.8.0";
+const APP_VERSION = "1.8.1";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -655,6 +655,9 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.8.1", date: "2026-11-28", items: [
+    "修复「设置音源失败：MediaPlayer 空指针」——播放前释放旧播放器后未新建实例"
+  ]},
   { ver: "1.8.0", date: "2026-11-28", items: [
     "语音自然度重构：整段一次流式合成，情绪语调随上下文连贯，不再逐句拼接",
     "Fish Audio stream:true 边合成边下发，本地代理转发，出声等待依然短",
