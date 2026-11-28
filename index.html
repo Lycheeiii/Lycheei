@@ -106,6 +106,39 @@
     margin-bottom: 12px;
     box-shadow: 0 3px 12px rgba(201,123,165,.4);
   }
+  #emo-badge {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 3px 14px;
+    border-radius: 14px;
+    font-size: .82rem;
+    vertical-align: middle;
+    border: 1px solid rgba(255,255,255,.28);
+    background: rgba(255,255,255,.09);
+    color: #c9c2d8;
+    transition: all .3s;
+  }
+  #emo-badge[data-emo="开心"] { color: #ffd98a; border-color: rgba(255,196,60,.65); background: rgba(255,196,60,.16); }
+  #emo-badge[data-emo="害羞"] { color: #ff9ec7; border-color: rgba(255,158,199,.65); background: rgba(255,158,199,.16); }
+  #emo-badge[data-emo="生气"] { color: #ff8a8a; border-color: rgba(255,110,110,.65); background: rgba(255,110,110,.16); }
+  #emo-badge[data-emo="伤心"] { color: #9ab8ff; border-color: rgba(120,160,255,.65); background: rgba(120,160,255,.16); }
+  #emo-badge[data-emo="惊讶"] { color: #ffc46e; border-color: rgba(255,180,90,.65); background: rgba(255,180,90,.16); }
+  .hist-emo {
+    display: inline-block;
+    font-size: .72rem;
+    padding: 1px 8px;
+    border-radius: 10px;
+    margin-left: 6px;
+    border: 1px solid rgba(255,255,255,.25);
+    background: rgba(255,255,255,.08);
+    color: #c9c2d8;
+    vertical-align: middle;
+  }
+  .hist-emo[data-emo="开心"] { color: #ffd98a; border-color: rgba(255,196,60,.6); }
+  .hist-emo[data-emo="害羞"] { color: #ff9ec7; border-color: rgba(255,158,199,.6); }
+  .hist-emo[data-emo="生气"] { color: #ff8a8a; border-color: rgba(255,110,110,.6); }
+  .hist-emo[data-emo="伤心"] { color: #9ab8ff; border-color: rgba(120,160,255,.6); }
+  .hist-emo[data-emo="惊讶"] { color: #ffc46e; border-color: rgba(255,180,90,.6); }
   #dialog-text {
     font-size: var(--dlg-font, 1.12rem);
     line-height: 1.75;
@@ -322,6 +355,24 @@
   .story-title { font-weight: bold; }
   .story-meta { font-size: .78rem; color: #a898c0; margin-top: 3px; }
   .story-actions { display: flex; gap: 6px; }
+  /* 有声小说播放器（底部弹层） */
+  #story-player {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 80;
+    background: rgba(18,14,30,.97);
+    border-top: 1px solid rgba(232,164,200,.4);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -8px 40px rgba(0,0,0,.6);
+    display: none; flex-direction: column;
+    max-height: 62vh; padding: 14px 5vw calc(16px + env(safe-area-inset-bottom));
+  }
+  #story-player.show { display: flex; }
+  #sp-title { font-weight: bold; color: var(--primary); margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-shrink: 0; }
+  #sp-list { overflow-y: auto; flex: 1; min-height: 0; }
+  .sp-line { padding: 9px 12px; border-radius: 10px; margin: 6px 0; background: rgba(255,255,255,.05); border-left: 3px solid transparent; font-size: .92rem; line-height: 1.6; white-space: pre-wrap; transition: background .25s; }
+  .sp-line b { color: var(--accent); margin-right: 8px; font-size: .82rem; }
+  .sp-line.playing { background: rgba(232,164,200,.16); border-left-color: var(--primary); }
+  .sp-line.done { opacity: .5; }
+  #sp-ctrl { display: flex; gap: 10px; margin-top: 10px; justify-content: center; flex-shrink: 0; }
 
   /* 错误详情弹窗 */
   #err-modal { position: absolute; inset: 0; background: rgba(10,8,18,.7); z-index: 80; display: none; align-items: center; justify-content: center; padding: 16px; backdrop-filter: blur(6px); }
@@ -384,7 +435,7 @@
 
   <!-- 对话框 -->
   <div id="dialog-box">
-    <div id="char-name">✦</div>
+    <div><span id="char-name">✦</span><span id="emo-badge" data-emo="平静">平静</span></div>
     <div id="dialog-text">点击「设置」填入 API Key，然后开始对话吧！<span class="cursor">▌</span></div>
     <div id="input-row">
       <img id="user-avatar" alt="主角立绘" style="display:none">
@@ -599,6 +650,16 @@
     <div id="story-list"></div>
   </div>
 
+  <!-- 有声小说播放器（底部弹层） -->
+  <div id="story-player">
+    <div id="sp-title"><span id="sp-title-text"></span><button class="btn ghost small" id="sp-close">✕</button></div>
+    <div id="sp-list"></div>
+    <div id="sp-ctrl">
+      <button class="btn small" id="sp-download">下载整段语音</button>
+      <button class="btn ghost small" id="sp-stop">停止</button>
+    </div>
+  </div>
+
   <!-- 多任务侧边栏 -->
   <div id="sidebar-mask"></div>
   <div id="sidebar">
@@ -664,7 +725,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.11.1";
+const APP_VERSION = "1.12.0";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -690,6 +751,12 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.12.0", date: "2026-11-28", items: [
+    "角色情绪状态标注在界面上：对话框情绪徽标（按情绪变色）+ 历史面板每条情绪标记",
+    "语音情绪结合上下文：当次情绪为平静时自动沿用最近对话的情绪基调，回放也随剧情滚动",
+    "故事播放器弹窗：点播放弹出有声小说式底部播放器，逐句高亮滚动，可随时停止",
+    "新增整段语音下载：自动逐段合成并拼接为完整 mp3，弹出系统面板可直接保存"
+  ]},
   { ver: "1.11.1", date: "2026-11-28", items: [
     "语音情绪增强：恢复官方情绪标签注入（开心→[happy]、害羞→[embarrassed] 等，按 Fish Audio S2 官方情绪表）",
     "标签可在设置里一键开关：若你的音色/模型会把标签念成英文，关掉即可恢复干净语音",
@@ -1099,8 +1166,10 @@ $("err-copy").onclick = () => {
 };
 
 // ============ 立绘表情 ============
-// 默认立绘（织烟）为整张图片，表情变化用弹跳动画表达
+// 默认立绘（织烟）为整张图片，表情变化用弹跳动画表达；情绪徽标同步显示
 function setEmotion(emo) {
+  const badge = $("emo-badge");
+  if (badge) { badge.textContent = emo || "平静"; badge.setAttribute("data-emo", emo || "平静"); }
   const w = $("sprite-wrap");
   if (cfg.sprites && cfg.sprites.normal) {
     $("custom-sprite").src = cfg.sprites[emo] || cfg.sprites.normal;
@@ -1108,6 +1177,17 @@ function setEmotion(emo) {
     $("default-sprite").src = getSpriteSrc();
   }
   w.classList.remove("bounce"); void w.offsetWidth; w.classList.add("bounce");
+}
+// 上下文情绪：回看最近几条回复的主导非平静情绪；当次情绪为「平静」时语音参考它
+function ctxEmotion() {
+  const emos = [];
+  for (let i = history.length - 1; i >= 0 && history.length - i <= 6 && emos.length < 4; i--) {
+    const h = history[i];
+    if (h.role === "assistant" && h.emo && h.emo !== "平静") emos.push(h.emo);
+  }
+  if (!emos.length) return null;
+  const cnt = {}; emos.forEach(e => cnt[e] = (cnt[e] || 0) + 1);
+  return Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
 }
 
 // ============ 立绘导入 ============
@@ -1344,8 +1424,8 @@ async function speakScript(text, emo, onEnd) {
     const isUser = g.name === cfg.username;
     const vid = isUser ? cfg.userVoice : cfg.characters.find(c => c.name === g.name).voiceId;
     const last = i === queue.length - 1;
-    // 情绪语气标签只加主角色；其他角色用平静语气
-    await speakFish(g.text, (g.name === cfg.name) ? emo : "平静", last ? onEnd : null, vid);
+    // 情绪语气标签：主角色用当次情绪，配角参考上下文情绪
+    await speakFish(g.text, (g.name === cfg.name) ? emo : (ctxEmotion() || "平静"), last ? onEnd : null, vid);
   }
 }
 function speakBrowser(text) {
@@ -1710,7 +1790,7 @@ ${cfg.name}：（台词）
 ${others[0].name}：（台词）
 你自己的多数台词可以不加前缀；旁白和动作描写不加前缀。` : ""}
 【输出格式要求——必须严格遵守】
-每次回复的第一行必须是情绪标签，只能是这几个之一：[${EMOTIONS.join("/")}]（带方括号）。
+每次回复的第一行必须是情绪标签，只能是这几个之一：[${EMOTIONS.join("/")}]（带方括号）。情绪标签要结合整段对话的氛围和角色当前的心理状态来判断，不要机械地只看当前一句话。
 第二行开始是角色的台词，台词要口语化、有 Galgame 味道，长度 30~120 字，可以带一点动作描写（用括号）。
 不要替「${cfg.username}」说话，不要出现以「${cfg.username}：」开头的行（主角的话由玩家自己说）。
 不要出戏，不要提及你是 AI 或模型。`;
@@ -1767,7 +1847,9 @@ async function send() {
     history.push({ role: "assistant", content: line, emo });
     saveStore();
     $("char-name").textContent = "✦ " + cfg.name;
-    typeText(line, () => speak(line, emo));
+    // 语音情绪结合上下文：当次为平静时，沿用最近对话的主导情绪
+    const effEmo = (emo !== "平静") ? emo : (ctxEmotion() || "平静");
+    typeText(line, () => speak(line, effEmo));
   } catch (err) {
     $("char-name").textContent = "✦ 系统";
     typeText("" + err.message);
@@ -1784,8 +1866,15 @@ function renderHistory() {
   history.forEach(h => {
     const d = document.createElement("div");
     d.className = "hist-item";
-    d.innerHTML = `<b>${h.role === "user" ? cfg.username : cfg.name}：</b>`;
+    const b = document.createElement("b");
+    b.textContent = (h.role === "user" ? cfg.username : cfg.name) + "：";
+    d.appendChild(b);
     d.appendChild(document.createTextNode(h.content));
+    const badge = document.createElement("span");
+    badge.className = "hist-emo";
+    badge.setAttribute("data-emo", h.emo || "平静");
+    badge.textContent = h.emo || "平静";
+    d.appendChild(badge);
     list.appendChild(d);
   });
 }
@@ -2118,7 +2207,7 @@ function speakAwait(text, role, emo) {
     } else setTimeout(finish, 700);
   });
 }
-let storyAbort = false, storyPlaying = false;
+let storyAbort = false, storyPlaying = false, lastStory = null;
 // 把一段文本拆成 旁白/台词 交替片段（与 stripNarration 同一套括号规则）
 function splitNarration(text) {
   const out = [];
@@ -2155,55 +2244,152 @@ function applyFrame(f) {
   def.style.display = "none";
   $("sprite-hint").style.display = "none";
 }
+// 把一条消息拆成 [{text, voiceId, emo}] 语音段（回放与整段下载共用）
+// ctxEmo 为上下文情绪：当次平静时语音沿用之前的情绪基调
+function storyVoiceSegments(m, ctxEmo) {
+  const out = [];
+  const eff = e => (e && e !== "平静") ? e : (ctxEmo || "平静");
+  let groups;
+  if (m.role === "user") {
+    groups = [{ name: cfg.username, text: m.content }];
+  } else {
+    try { groups = parseSpeakers(m.content); } catch (e) { groups = [{ name: cfg.name, text: m.content }]; }
+  }
+  for (const g of groups) {
+    const isUser = g.name === cfg.username;
+    const ch = cfg.characters.find(c => c.name === g.name);
+    const vid = isUser ? cfg.userVoice : (ch ? ch.voiceId : cfg.fishVoice);
+    if (!vid) continue;
+    const emo = (g.name === cfg.name) ? eff(m.emo || "平静") : (ctxEmo || "平静");
+    for (const part of splitNarration(g.text)) {
+      if (part.t === "nr") {
+        if (!cfg.narrVoice) continue;   // 未设置旁白音色则跳过旁白
+        const s = stripNarration(part.text).replace(/^\s*[【\[][^】\]]{1,6}[】\]]\s*/, "").trim();
+        if (s) out.push({ text: s, voiceId: cfg.narrVoice, emo: "平静" });
+      } else {
+        const s = stripNarration(part.text).replace(/^\s*[【\[][^】\]]{1,6}[】\]]\s*/, "").trim();
+        if (s) out.push({ text: s, voiceId: vid, emo });
+      }
+    }
+  }
+  return out;
+}
 // 故事回放语音：旁白用旁白音色，台词按角色分声（主角台词用主角音色）
-async function speakStoryMsg(m) {
+async function speakStoryMsg(m, ctxEmo) {
   if (!cfg.ttsOn) return;
   if (!(cfg.ttsProvider === "fish" && cfg.fishKey)) {
     await speakAwait(m.content, m.role, m.emo || "平静");
     return;
   }
   try {
-    const groups = (m.role === "user") ? [{ name: cfg.username, text: m.content }] : parseSpeakers(m.content);
-    for (const g of groups) {
-      for (const part of splitNarration(g.text)) {
-        if (part.t === "nr") {
-          if (!cfg.narrVoice) continue;   // 未设置旁白音色则跳过旁白
-          await speakFish(part.text, "平静", null, cfg.narrVoice);
-        } else {
-          const isUser = g.name === cfg.username;
-          const ch = cfg.characters.find(c => c.name === g.name);
-          const vid = isUser ? cfg.userVoice : (ch ? ch.voiceId : cfg.fishVoice);
-          if (!vid) continue;
-          await speakFish(part.text, (g.name === cfg.name) ? (m.emo || "平静") : "平静", null, vid);
-        }
-      }
+    for (const seg of storyVoiceSegments(m, ctxEmo)) {
+      await speakFish(seg.text, seg.emo, null, seg.voiceId);
     }
   } catch (e) { /* 单条失败不中断回放 */ }
 }
 async function playStory(story) {
   if (storyPlaying) { toast("已有故事在播放，请先停止"); return; }
   storyPlaying = true; storyAbort = false;
-  $("btn-story-stop").style.display = "";
+  lastStory = story;
   const savedScene = cfg.scene;
   if (story.scene) { cfg.scene = story.scene; applyScene(); }
+  // 打开有声小说播放器弹窗，把每条消息渲染成一行
+  $("sp-title-text").textContent = "▶ " + story.title;
+  const list = $("sp-list"); list.innerHTML = "";
+  const rows = [];
+  (story.msgs || []).forEach(m => {
+    const d = document.createElement("div"); d.className = "sp-line";
+    const who = m.role === "user" ? (cfg.username || "你") : (m.frame && m.frame.name) || (cfg.name || "她");
+    const b = document.createElement("b");
+    b.textContent = who + " · " + (m.emo || "平静");
+    d.appendChild(b);
+    d.appendChild(document.createTextNode(m.content));
+    list.appendChild(d); rows.push(d);
+  });
+  $("story-player").classList.add("show");
   const items = story.msgs || [];
+  let rollEmo = null;   // 滚动上下文情绪：随剧情推进更新
   for (let i = 0; i < items.length; i++) {
     if (storyAbort) break;
     const m = items[i];
-    document.querySelectorAll(".story-item").forEach((el, idx) => el.classList.toggle("playing", idx === i));
+    rows.forEach((el, idx) => { el.classList.toggle("playing", idx === i); el.classList.toggle("done", idx < i); });
+    if (rows[i] && rows[i].scrollIntoView) rows[i].scrollIntoView({ block: "nearest" });
     $("char-name").textContent = "✦ " + (m.role === "user" ? (cfg.username || "你") : (m.frame && m.frame.name) || (cfg.name || "她"));
     setEmotion(m.emo || "平静");
     if (m.frame) applyFrame(m.frame);   // 有帧则换场景/立绘，无帧保持上一状态
     typeText(m.content, () => {});
-    await speakStoryMsg(m);
+    await speakStoryMsg(m, rollEmo);
+    if (m.emo && m.emo !== "平静") rollEmo = m.emo;
     await new Promise(r => setTimeout(r, 350));
   }
   storyPlaying = false;
-  $("btn-story-stop").style.display = "none";
-  document.querySelectorAll(".story-item").forEach(el => el.classList.remove("playing"));
+  rows.forEach(el => { el.classList.remove("playing"); el.classList.toggle("done", !storyAbort); });
   // 还原现场
   cfg.scene = savedScene; applyScene(); applySprite();
   if (!storyAbort) { $("char-name").textContent = "✦ " + cfg.name; typeText("（故事讲完啦～还想再听一遍吗？）"); }
+}
+// 下载整段故事语音：逐段合成 → 拼接 → 分享/保存
+async function downloadStoryAudio(story) {
+  if (!story) return;
+  if (!(cfg.ttsProvider === "fish" && cfg.fishKey)) { toast("请先在设置里配置 Fish Audio 语音"); return; }
+  if (storyPlaying) { toast("请先停止播放再下载"); return; }
+  const plugin = IS_NATIVE ? window.Capacitor.Plugins.FishTTS : null;
+  if (IS_NATIVE && !plugin) { toast("原生语音插件未加载"); return; }
+  // 收集全部语音段（与回放同一套规则，情绪也随上下文）
+  const segs = [];
+  let rollEmo = null;
+  (story.msgs || []).forEach(m => {
+    storyVoiceSegments(m, rollEmo).forEach(s => segs.push(s));
+    if (m.emo && m.emo !== "平静") rollEmo = m.emo;
+  });
+  if (!segs.length) { toast("没有可朗读的内容：请先设置音色（旁白需设置旁白音色）"); return; }
+  const btn = $("sp-download"); btn.disabled = true;
+  try {
+    const pieces = [];
+    for (let i = 0; i < segs.length; i++) {
+      const tag = (cfg.fishEmoTags !== false) ? FISH_TAGS[segs[i].emo] : null;
+      const t = tag ? "[" + tag + "] " + segs[i].text : segs[i].text;
+      btn.textContent = "合成中 " + (i + 1) + "/" + segs.length;
+      for (let retry = 0; retry < 2 && pieces.length === i; retry++) {
+        try {
+          if (IS_NATIVE) {
+            const x = await plugin.speak({ text: t, apiKey: cfg.fishKey, model: cfg.fishModel || "s2.1-pro-free", voiceId: segs[i].voiceId });
+            pieces.push(x.path);
+          } else {
+            const base = (cfg.fishProxy || "https://api.fish.audio").replace(/\/+$/, "");
+            const res = await fetch(base + "/v1/tts", {
+              method: "POST",
+              headers: { "Authorization": "Bearer " + cfg.fishKey, "Content-Type": "application/json", "model": cfg.fishModel || "s2.1-pro-free" },
+              body: JSON.stringify({ text: t, reference_id: segs[i].voiceId || undefined, format: "mp3" })
+            });
+            if (!res.ok) throw new Error("HTTP " + res.status);
+            const blob = await res.blob();
+            if (blob.size < 1000) throw new Error("响应不是音频（" + blob.size + " 字节）");
+            pieces.push(blob);
+          }
+        } catch (e) {
+          if (retry === 1) console.warn("语音段合成失败:", e);
+        }
+      }
+    }
+    if (!pieces.length) { toast("整段语音合成失败，请稍后重试"); return; }
+    const safe = story.title.replace(/[\\/:*?"<>|]/g, "_").slice(0, 40) + ".mp3";
+    if (IS_NATIVE) {
+      const merged = await plugin.concat({ paths: pieces, filename: safe });
+      await plugin.shareAudio({ path: merged.path, filename: safe });
+      toast("已生成整段语音（" + pieces.length + " 段），在弹出的面板里选择保存位置");
+    } else {
+      const blob = new Blob(pieces, { type: "audio/mpeg" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = safe; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast("已下载整段语音（" + pieces.length + " 段拼接）");
+    }
+  } catch (e) {
+    showError("整段语音合成失败", (e && e.message) || String(e));
+  } finally {
+    btn.disabled = false; btn.textContent = "下载整段语音";
+  }
 }
 function renderStories() {
   const list = $("story-list"); list.innerHTML = "";
@@ -2232,6 +2418,11 @@ function renderStories() {
 $("btn-story").onclick = () => { renderStories(); $("story-panel").classList.add("show"); };
 $("btn-close-story").onclick = () => $("story-panel").classList.remove("show");
 $("btn-story-stop").onclick = () => { storyAbort = true; toast("已停止播放"); };
+
+// ============ 有声小说播放器（底部弹层） ============
+$("sp-stop").onclick = () => { storyAbort = true; toast("已停止播放"); };
+$("sp-close").onclick = () => { storyAbort = true; $("story-player").classList.remove("show"); };
+$("sp-download").onclick = () => downloadStoryAudio(lastStory);
 $("btn-story-save-current").onclick = () => {
   const msgs = history.filter(h => h.content).map(h => ({ role: h.role, content: h.content, emo: h.emo || "平静", frame: h.frame || null }));
   if (msgs.length < 2) { toast("当前对话太短，先聊几句再保存吧"); return; }
