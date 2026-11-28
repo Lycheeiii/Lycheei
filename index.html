@@ -509,6 +509,7 @@
     <h3>关于与更新</h3>
     <div style="font-size:.9rem;color:#c9b8d8;margin-bottom:10px">
       当前版本：<b style="color:var(--accent)" id="about-version"></b>（<span id="about-date"></span>）
+      <span style="margin-left:8px">运行环境：<b style="color:var(--accent)" id="about-env"></b></span>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn small" id="btn-check-update">检查版本更新</button>
@@ -628,7 +629,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.7.0";
+const APP_VERSION = "1.7.1";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -654,6 +655,10 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.7.1", date: "2026-11-28", items: [
+    "设置-关于里显示运行环境（APK 原生 / 网页浏览器）",
+    "语音走网页兜底时提示更明确：网页版需点「播放语音」，APK 版自动出声"
+  ]},
   { ver: "1.7.0", date: "2026-11-28", items: [
     "新增 3 张内置背景：樱花水田、桃源之乡、翠光之谷",
     "新增 6 套织烟内置立绘，加 Q 版共 7 款随时切换",
@@ -900,6 +905,7 @@ function applyCfg() {
   $("cfg-updatesurl").value = cfg.updatesUrl;
   $("cfg-repo").value = cfg.repo;
   $("about-version").textContent = "v" + APP_VERSION; $("about-date").textContent = BUILD_DATE;
+  $("about-env").textContent = (typeof IS_NATIVE !== "undefined" && IS_NATIVE) ? "APK 原生" : "网页浏览器";
   document.body.classList.toggle("light", cfg.theme === "light");
   document.documentElement.style.setProperty("--dlg-font", cfg.fontSize + "rem");
   toggleTtsUI();
@@ -1073,7 +1079,11 @@ async function speakFish(text, emo, onEnd) {
   const tag = FISH_TAGS[emo];
   const t = tag ? `[${tag}] ${text}` : text;
   // APK 原生通道：Java 直连 Fish Audio 并用 MediaPlayer 播放，错误详情完整回传
-  if (IS_NATIVE && window.Capacitor.Plugins.FishTTS) {
+  if (IS_NATIVE) {
+    if (!window.Capacitor.Plugins.FishTTS) {
+      showError("原生语音插件未加载", "检测到 APK 环境，但 FishTTS 原生插件不存在（当前版本 v" + APP_VERSION + "）。\n请卸载旧版后重新安装最新 APK。");
+      return;
+    }
     try {
       fishDoneCb = onEnd || null;
       await window.Capacitor.Plugins.FishTTS.speak({
@@ -1137,7 +1147,7 @@ function playFishBlob(blob, onEnd) {
     // 自动播放被系统拦截（脱离了用户手势），给出点击重播入口
     const btn = $("tts-replay");
     btn.style.display = "flex";
-    toast("系统拦截了自动播放，点屏幕上的「播放语音」按钮即可");
+    toast("网页版被拦截自动播放：点「播放语音」即可出声；想要自动出声请安装 APK 版");
   });
 }
 function stopFishAudio() {
