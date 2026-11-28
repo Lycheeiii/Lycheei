@@ -476,6 +476,9 @@
         <button class="btn ghost small" id="btn-test-tts">测试语音</button>
         <span id="fish-voice-name" style="font-size:.85rem;color:var(--accent)"></span>
       </div>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:10px;cursor:pointer">
+        <input type="checkbox" id="cfg-emotags" checked> 情绪语气标签（增强开心/生气/伤心等情绪；若语音开头读出英文请关闭此项）
+      </label>
       <label>API 代理地址（仅网页版跨域时需要；APK 内直连无需填写）</label>
       <input type="text" id="cfg-fishproxy" placeholder="https://your-proxy.workers.dev">
       <details style="margin-top:10px;background:rgba(142,197,232,.08);border-radius:8px;padding:10px 12px">
@@ -488,7 +491,7 @@
           ・官网选：fish.audio 首页浏览社区音色，点进喜欢的音色详情页，复制它的音色 ID 填到上面；<br>
           ・克隆专属音色：官网录 10~30 秒音频即可克隆出独一无二的声线。<br>
           <b>③ 语气控制</b><br>
-          角色情绪通过台词本身的措辞传达（App 不再注入英文语气标签——部分模型会把标签当单词念出来）。<br>
+          App 自动按情绪注入官方情绪标签：开心→[happy]、生气→[angry]、伤心→[sad]、害羞→[embarrassed]、惊讶→[surprised]（S2 系模型支持）。若语音开头读出英文，到设置里关闭「情绪语气标签」即可。<br>
           <b>④ 注意</b><br>
           ・免费期到 <b>2026-11-30</b>（官方公告），之后可能收费或结束免费；<br>
           ・网页版直连会被浏览器跨域拦截，需在上方填一个 CORS 代理（APK 版无此问题）。
@@ -661,7 +664,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.11.0";
+const APP_VERSION = "1.11.1";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -687,6 +690,11 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.11.1", date: "2026-11-28", items: [
+    "语音情绪增强：恢复官方情绪标签注入（开心→[happy]、害羞→[embarrassed] 等，按 Fish Audio S2 官方情绪表）",
+    "标签可在设置里一键开关：若你的音色/模型会把标签念成英文，关掉即可恢复干净语音",
+    "故事回放旁白不受标签影响"
+  ]},
   { ver: "1.11.0", date: "2026-11-28", items: [
     "立绘上传自动去白底：内置抠图引擎（边缘洪泛填充 + 去白边），白底/浅色底图片直接变透明底",
     "主角立绘上传同样自动去白底",
@@ -896,7 +904,7 @@ let cfg = {
   scene: "scene-default", ttsOn: true, backgrounds: [], spriteStyle: "chibi",
   sprites: null,   // {normal, happy, shy, angry, sad, surprised} -> dataURL
   ttsProvider: "fish",
-  fishKey: "", fishVoice: "", fishVoiceName: "", fishModel: "s2.1-pro-free", fishProxy: "",
+  fishKey: "", fishVoice: "", fishVoiceName: "", fishModel: "s2.1-pro-free", fishProxy: "", fishEmoTags: true,
   userSprite: "", userVoice: "", userVoiceName: "", speakUser: false,
   narrVoice: "", narrVoiceName: "",
   characters: null, activeCharId: null,   // 多角色: [{id,name,persona,voiceId,voiceName,spriteStyle,sprites}]
@@ -1031,6 +1039,7 @@ function applyCfg() {
   $("cfg-pitch").value = cfg.pitch; $("cfg-scene").value = cfg.scene;
   $("lbl-rate").textContent = cfg.rate; $("lbl-pitch").textContent = cfg.pitch;
   $("cfg-ttsprovider").value = cfg.ttsProvider;
+  $("cfg-emotags").checked = cfg.fishEmoTags !== false;
   $("cfg-fishkey").value = cfg.fishKey; $("cfg-fishvoice").value = cfg.fishVoice;
   $("cfg-fishproxy").value = cfg.fishProxy;
   $("fish-voice-name").textContent = cfg.fishVoiceName ? "已选: " + cfg.fishVoiceName : "";
@@ -1290,7 +1299,8 @@ $("stage").addEventListener("click", e => {
 });
 
 // ============ TTS ============
-const FISH_TAGS = { "开心": "excited", "害羞": "soft tone", "生气": "angry", "伤心": "sad", "惊讶": "surprised" };
+// Fish Audio S2 官方情绪标签（docs.fish.audio/docs/core-features/emotions）
+const FISH_TAGS = { "开心": "happy", "害羞": "embarrassed", "生气": "angry", "伤心": "sad", "惊讶": "surprised" };
 let fishAudio = null, fishPreview = null;
 
 function speak(text, emo) {
@@ -1390,8 +1400,10 @@ function splitSegments(text) {
 }
 async function speakFish(text, emo, onEnd, voiceId) {
   // 语音只读台词，旁白（括号内容）不读；voiceId 可指定角色音色（多角色）
-  // 注：不再注入 [excited] 等英文语气标签——部分模型会把它当单词念出来
+  // 情绪语气标签可开关（S2 系模型支持 [happy] 等；若被念出英文请关闭）
   const spoken = stripNarration(text).replace(/^\s*[【\[][^】\]]{1,6}[】\]]\s*/, "").trim();
+  const tag = (cfg.fishEmoTags !== false) ? FISH_TAGS[emo] : null;
+  const withTag = s => tag ? "[" + tag + "] " + s : s;
   if (!spoken) { if (onEnd) onEnd(); return; }
   const vId = voiceId || cfg.fishVoice || "";
   // APK 原生通道：首选整段流式播放（一次合成、情绪语调连贯、边合成边播），失败退回分句流水线
@@ -1402,7 +1414,7 @@ async function speakFish(text, emo, onEnd, voiceId) {
       if (onEnd) onEnd();
       return;
     }
-    const fullText = spoken;
+    const fullText = withTag(spoken);
     const opts = t => ({ text: t, apiKey: cfg.fishKey, model: cfg.fishModel || "s2.1-pro-free", voiceId: vId });
     const doneWait = ms => new Promise(res => {
       fishDoneCb = res;
@@ -1431,7 +1443,8 @@ async function speakFish(text, emo, onEnd, voiceId) {
     try {
       // 过滤纯标点/无实义句子（如「……」），Fish 对退化输入会返回极小的坏音频
       const segs = splitSegments(spoken)
-        .filter(s => /[\u4e00-\u9fa5a-zA-Z0-9]/.test(s));
+        .filter(s => /[\u4e00-\u9fa5a-zA-Z0-9]/.test(s))
+        .map(withTag);
       if (!segs.length) { if (onEnd) onEnd(); return; }
       abortNativeSpeech();
       let stop = false;
@@ -1499,7 +1512,7 @@ async function speakFish(text, emo, onEnd, voiceId) {
         "Content-Type": "application/json",
         "model": cfg.fishModel || "s2.1-pro-free"
       },
-      body: JSON.stringify({ text: spoken, reference_id: vId || undefined, format: "mp3" }),
+      body: JSON.stringify({ text: withTag(spoken), reference_id: vId || undefined, format: "mp3" }),
       signal: ctrl.signal
     });
     clearTimeout(timer);
@@ -1935,6 +1948,7 @@ function saveSettings() {
     ttsProvider: $("cfg-ttsprovider").value,
     fishKey: $("cfg-fishkey").value.trim(),
     fishVoice: $("cfg-fishvoice").value.trim(),
+    fishEmoTags: $("cfg-emotags").checked,
     fishProxy: $("cfg-fishproxy").value.trim(),
     ttslang: $("cfg-ttslang").value,
     rate: +$("cfg-rate").value, pitch: +$("cfg-pitch").value,
