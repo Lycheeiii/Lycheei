@@ -1,0 +1,1148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>新世界 Lite - Galgame AI 对话</title>
+<style>
+  :root {
+    --primary: #e8a4c8;
+    --primary-dark: #c97ba5;
+    --bg-dark: #1a1625;
+    --panel: rgba(30, 24, 45, 0.92);
+    --text: #f0e8f5;
+    --accent: #8ec5e8;
+  }
+  body.light {
+    --bg-dark: #f2ecf7;
+    --panel: rgba(252,248,255,.96);
+    --text: #3a2e4a;
+    --accent: #3e6f9e;
+  }
+  body.light #dialog-box {
+    background: linear-gradient(180deg, rgba(255,250,255,.95), rgba(248,238,252,.98));
+    box-shadow: 0 8px 40px rgba(120,80,140,.25), inset 0 0 60px rgba(232,164,200,.08);
+  }
+  body.light #user-input, body.light #settings input[type=text], body.light #settings input[type=password],
+  body.light #settings textarea, body.light #settings select, body.light #vp-query {
+    background: rgba(90,60,110,.08); border-color: rgba(90,60,110,.3); color: var(--text);
+  }
+  body.light .btn.ghost { background: rgba(90,60,110,.08); border-color: rgba(90,60,110,.3); color: var(--text); }
+  body.light #history-panel, body.light #voice-picker { background: rgba(245,238,250,.94); }
+  body.light .hist-item, body.light .voice-card { background: rgba(90,60,110,.08); }
+  body.light .hist-item b, body.light .voice-card .v-title { color: var(--primary-dark); }
+  body.light .voice-card .v-meta, body.light #vp-lang, body.light #sprite-hint { color: #7a6a90; }
+  body.light #vp-lang { border-color: rgba(90,60,110,.3); }
+  body.light #clouds { opacity: .7; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: var(--bg-dark);
+    color: var(--text);
+    height: 100vh;
+    overflow: hidden;
+  }
+  /* ===== 舞台 ===== */
+  #stage {
+    position: relative;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    transition: background 1.2s ease;
+  }
+  #stage.scene-default { background: linear-gradient(180deg, #2b3a67 0%, #5b6ea8 45%, #e8a4c8 100%); }
+  #stage.scene-sunset  { background: linear-gradient(180deg, #3d2645 0%, #a24a5e 55%, #f2b56b 100%); }
+  #stage.scene-night   { background: linear-gradient(180deg, #0d0d1f 0%, #1f2a4d 60%, #3a4a7d 100%); }
+  #stage.scene-school  { background: linear-gradient(180deg, #7fb2d9 0%, #b8d8e8 50%, #d8e8c0 100%); }
+
+  #clouds { position: absolute; top: 8%; left: 0; width: 100%; opacity: .35; pointer-events: none; }
+
+  /* 立绘区 */
+  #sprite-wrap {
+    position: absolute;
+    bottom: 28vh;
+    left: 50%;
+    transform: translateX(-50%);
+    height: 62vh;
+    transition: filter .5s, transform .3s;
+    filter: drop-shadow(0 10px 30px rgba(0,0,0,.4));
+  }
+  #sprite-wrap.bounce { animation: bounce .4s ease; }
+  @keyframes bounce { 0%{transform:translateX(-50%) scale(1)} 50%{transform:translateX(-50%) scale(1.02)} 100%{transform:translateX(-50%) scale(1)} }
+  #custom-sprite { display: none; height: 100%; }
+  #sprite-hint {
+    position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+    font-size: .78rem; color: rgba(255,255,255,.55); white-space: nowrap;
+  }
+
+  /* 对话框 */
+  #dialog-box {
+    position: absolute;
+    bottom: 2.5vh;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(920px, 94vw);
+    background: linear-gradient(180deg, rgba(20,16,32,.92), rgba(35,25,55,.96));
+    border: 2px solid var(--primary);
+    border-radius: 14px;
+    padding: 20px 28px 24px;
+    box-shadow: 0 8px 40px rgba(0,0,0,.55), inset 0 0 60px rgba(232,164,200,.06);
+    backdrop-filter: blur(8px);
+  }
+  #char-name {
+    display: inline-block;
+    background: linear-gradient(90deg, var(--primary-dark), var(--primary));
+    color: #fff;
+    font-weight: bold;
+    font-size: 1.05rem;
+    padding: 5px 22px 5px 16px;
+    border-radius: 20px;
+    margin-bottom: 12px;
+    box-shadow: 0 3px 12px rgba(201,123,165,.4);
+  }
+  #dialog-text {
+    font-size: var(--dlg-font, 1.12rem);
+    line-height: 1.75;
+    min-height: 5.2em;
+    white-space: pre-wrap;
+  }
+  #dialog-text .cursor { display: inline-block; width: 8px; animation: blink 0.8s infinite; color: var(--primary); }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  #input-row { display: flex; gap: 10px; margin-top: 14px; }
+  #user-input {
+    flex: 1;
+    background: rgba(255,255,255,.08);
+    border: 1px solid rgba(232,164,200,.35);
+    border-radius: 10px;
+    padding: 11px 14px;
+    color: var(--text);
+    font-size: 1rem;
+    outline: none;
+    resize: none;
+    font-family: inherit;
+  }
+  #user-input:focus { border-color: var(--primary); }
+  .btn {
+    background: linear-gradient(135deg, var(--primary-dark), var(--primary));
+    color: #fff;
+    border: none;
+    border-radius: 10px;
+    padding: 11px 22px;
+    font-size: 1rem;
+    cursor: pointer;
+    transition: transform .15s, box-shadow .15s;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+  .btn:hover { transform: translateY(-2px); box-shadow: 0 4px 14px rgba(232,164,200,.35); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+  .btn.ghost { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.25); }
+  .btn.small { padding: 7px 14px; font-size: .9rem; }
+
+  /* 顶栏 */
+  #topbar {
+    position: absolute;
+    top: 12px; right: 14px;
+    display: flex; gap: 8px;
+    z-index: 20;
+  }
+  #affinity {
+    position: absolute;
+    top: 14px; left: 16px;
+    z-index: 20;
+    background: rgba(0,0,0,.35);
+    padding: 6px 14px;
+    border-radius: 16px;
+    font-size: .9rem;
+    backdrop-filter: blur(4px);
+  }
+
+  /* 历史面板 */
+  #history-panel {
+    position: absolute;
+    inset: 0;
+    background: rgba(10,8,18,.85);
+    z-index: 40;
+    display: none;
+    overflow-y: auto;
+    padding: 30px 8vw;
+    backdrop-filter: blur(6px);
+  }
+  #history-panel.show { display: block; }
+  .hist-item { background: rgba(255,255,255,.07); border-radius: 10px; padding: 10px 16px; margin: 8px 0; }
+  .hist-item b { color: var(--primary); }
+
+  /* 设置抽屉 */
+  #settings {
+    position: absolute;
+    top: 0; right: -420px;
+    width: min(400px, 92vw);
+    height: 100vh;
+    background: var(--panel);
+    border-left: 1px solid rgba(232,164,200,.3);
+    z-index: 50;
+    padding: 24px 22px;
+    overflow-y: auto;
+    transition: right .35s ease;
+    backdrop-filter: blur(12px);
+  }
+  #settings.open { right: 0; }
+  #settings h2 { color: var(--primary); font-size: 1.2rem; margin-bottom: 14px; }
+  #settings h3 { color: var(--accent); font-size: .95rem; margin: 18px 0 8px; border-left: 3px solid var(--accent); padding-left: 8px; }
+  #settings label { display: block; font-size: .85rem; margin: 10px 0 4px; color: #c9b8d8; }
+  #settings input[type=text], #settings input[type=password], #settings textarea, #settings select {
+    width: 100%;
+    background: rgba(255,255,255,.08);
+    border: 1px solid rgba(255,255,255,.2);
+    border-radius: 8px;
+    padding: 9px 12px;
+    color: var(--text);
+    font-size: .92rem;
+    font-family: inherit;
+  }
+  #settings textarea { resize: vertical; min-height: 70px; }
+  #settings input[type=range] { width: 100%; accent-color: var(--primary); }
+  .preset-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip {
+    background: rgba(142,197,232,.15);
+    border: 1px solid rgba(142,197,232,.4);
+    color: var(--accent);
+    border-radius: 14px;
+    padding: 4px 12px;
+    font-size: .82rem;
+    cursor: pointer;
+  }
+  .chip:hover { background: rgba(142,197,232,.3); }
+  #close-settings {
+    position: absolute; top: 16px; right: 16px;
+    background: none; border: none; color: var(--text);
+    font-size: 1.5rem; cursor: pointer;
+  }
+  #toast {
+    position: fixed;
+    bottom: 22vh; left: 50%;
+    transform: translateX(-50%);
+    background: rgba(0,0,0,.75);
+    color: #fff;
+    padding: 10px 24px;
+    border-radius: 24px;
+    font-size: .9rem;
+    z-index: 99;
+    opacity: 0;
+    transition: opacity .3s;
+    pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+
+  /* 音色选择器 */
+  #voice-picker {
+    position: absolute; inset: 0;
+    background: rgba(10,8,18,.92);
+    z-index: 60; display: none;
+    flex-direction: column;
+    padding: 24px 5vw;
+    backdrop-filter: blur(8px);
+  }
+  #voice-picker.show { display: flex; }
+  #vp-head { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  #vp-query {
+    flex: 1; min-width: 160px;
+    background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.25);
+    border-radius: 8px; padding: 9px 12px; color: var(--text); font-size: .95rem;
+  }
+  #vp-list { flex: 1; overflow-y: auto; }
+  .voice-card {
+    background: rgba(255,255,255,.06); border: 1px solid rgba(232,164,200,.25);
+    border-radius: 10px; padding: 10px 14px; margin: 8px 0;
+    display: flex; justify-content: space-between; gap: 10px; align-items: center;
+  }
+  .voice-card .v-info { flex: 1; min-width: 0; }
+  .voice-card .v-title { font-weight: bold; font-size: .95rem; }
+  .voice-card .v-meta { font-size: .78rem; color: #a898c0; margin-top: 3px; }
+  .voice-card .v-actions { display: flex; gap: 6px; }
+</style>
+</head>
+<body>
+
+<div id="stage" class="scene-default">
+  <!-- 云朵装饰 -->
+  <svg id="clouds" viewBox="0 0 1200 120" preserveAspectRatio="none">
+    <ellipse cx="200" cy="40" rx="120" ry="28" fill="#fff"/>
+    <ellipse cx="320" cy="55" rx="90" ry="22" fill="#fff"/>
+    <ellipse cx="900" cy="35" rx="140" ry="30" fill="#fff"/>
+  </svg>
+
+  <div id="affinity">💗 好感度: <span id="affinity-val">0</span></div>
+
+  <div id="topbar">
+    <button class="btn ghost small" id="btn-history">📜 历史</button>
+    <button class="btn ghost small" id="btn-changelog-top">📋 日志</button>
+    <button class="btn ghost small" id="btn-tts-toggle">🔊 语音: 开</button>
+    <button class="btn ghost small" id="btn-scene">🎬 场景</button>
+    <button class="btn small" id="btn-settings">⚙ 设置</button>
+  </div>
+
+  <!-- 立绘 -->
+  <div id="sprite-wrap">
+    <svg id="sprite" viewBox="0 0 300 420" width="300">
+      <g id="g-body">
+        <!-- 身体 -->
+        <path d="M60 420 C60 330 100 295 150 295 C200 295 240 330 240 420 Z" fill="#4a3a5f"/>
+        <path d="M118 300 L150 340 L182 300 L172 292 L150 315 L128 292 Z" fill="#fff"/>
+        <!-- 脖子 -->
+        <rect x="138" y="270" width="24" height="30" rx="8" fill="#f5d0bc"/>
+        <!-- 头发后层 -->
+        <path d="M70 170 C60 80 110 45 150 45 C190 45 240 80 230 170 C235 240 225 290 215 300 C210 250 215 200 210 170 C215 120 195 85 150 85 C105 85 85 120 90 170 C85 200 90 250 85 300 C75 290 65 240 70 170 Z" fill="#7a5c46"/>
+        <!-- 脸 -->
+        <ellipse cx="150" cy="165" rx="62" ry="66" fill="#fce4d4"/>
+        <!-- 刘海 -->
+        <path d="M88 150 C80 80 115 52 150 52 C185 52 220 80 212 150 C205 120 195 105 185 118 C175 95 160 92 150 100 C138 92 122 96 115 120 C103 108 95 122 88 150 Z" fill="#7a5c46"/>
+        <!-- 侧发 -->
+        <path d="M88 150 C82 190 84 220 78 245 C90 235 94 200 96 165 Z" fill="#7a5c46"/>
+        <path d="M212 150 C218 190 216 220 222 245 C210 235 206 200 204 165 Z" fill="#7a5c46"/>
+        <!-- 眉毛 -->
+        <path id="brow-l" d="M108 145 Q120 138 132 144" stroke="#5c4634" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+        <path id="brow-r" d="M168 144 Q180 138 192 145" stroke="#5c4634" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+        <!-- 眼睛 -->
+        <g id="eyes-open">
+          <ellipse cx="120" cy="170" rx="13" ry="16" fill="#4a2e56"/>
+          <ellipse cx="120" cy="170" rx="13" ry="16" fill="none" stroke="#3a2145" stroke-width="2"/>
+          <circle cx="124" cy="164" r="4.5" fill="#fff"/>
+          <circle cx="116" cy="176" r="2.5" fill="#fff" opacity=".7"/>
+          <ellipse cx="180" cy="170" rx="13" ry="16" fill="#4a2e56"/>
+          <ellipse cx="180" cy="170" rx="13" ry="16" fill="none" stroke="#3a2145" stroke-width="2"/>
+          <circle cx="184" cy="164" r="4.5" fill="#fff"/>
+          <circle cx="176" cy="176" r="2.5" fill="#fff" opacity=".7"/>
+        </g>
+        <g id="eyes-happy" style="display:none">
+          <path d="M106 172 Q120 156 134 172" stroke="#3a2145" stroke-width="4" fill="none" stroke-linecap="round"/>
+          <path d="M166 172 Q180 156 194 172" stroke="#3a2145" stroke-width="4" fill="none" stroke-linecap="round"/>
+        </g>
+        <g id="eyes-big" style="display:none">
+          <ellipse cx="120" cy="170" rx="15" ry="19" fill="#4a2e56"/>
+          <circle cx="124" cy="162" r="5.5" fill="#fff"/>
+          <ellipse cx="180" cy="170" rx="15" ry="19" fill="#4a2e56"/>
+          <circle cx="184" cy="162" r="5.5" fill="#fff"/>
+        </g>
+        <g id="eyes-closed" style="display:none">
+          <path d="M106 170 L134 172" stroke="#3a2145" stroke-width="4" stroke-linecap="round"/>
+          <path d="M166 172 L194 170" stroke="#3a2145" stroke-width="4" stroke-linecap="round"/>
+        </g>
+        <!-- 腮红 -->
+        <g id="blush" style="opacity:0">
+          <ellipse cx="104" cy="192" rx="11" ry="6" fill="#f5a0a0"/>
+          <ellipse cx="196" cy="192" rx="11" ry="6" fill="#f5a0a0"/>
+        </g>
+        <!-- 嘴 -->
+        <path id="mouth" d="M140 202 Q150 210 160 202" stroke="#c4756a" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+        <!-- 蝴蝶结 -->
+        <path d="M205 78 L228 66 L226 88 Z" fill="#e878a8"/>
+        <path d="M205 78 L186 64 L188 90 Z" fill="#e878a8"/>
+        <circle cx="205" cy="78" r="6" fill="#d4568c"/>
+      </g>
+    </svg>
+    <img id="custom-sprite" alt="角色立绘">
+    <div id="sprite-hint" style="display:none">自定义立绘：透明背景 PNG 效果最佳</div>
+  </div>
+
+  <!-- 对话框 -->
+  <div id="dialog-box">
+    <div id="char-name">✦</div>
+    <div id="dialog-text">点击「⚙ 设置」填入 API Key，然后开始对话吧！<span class="cursor">▌</span></div>
+    <div id="input-row">
+      <textarea id="user-input" rows="1" placeholder="输入你想说的话…（Enter 发送）"></textarea>
+      <button class="btn" id="btn-send">发送</button>
+    </div>
+  </div>
+
+  <!-- 历史 -->
+  <div id="history-panel">
+    <h2 style="color:var(--primary);margin-bottom:16px">📜 对话历史</h2>
+    <button class="btn small" id="btn-close-history" style="margin-bottom:14px">关闭</button>
+    <div id="history-list"></div>
+  </div>
+
+  <!-- 设置 -->
+  <div id="settings">
+    <button id="close-settings">✕</button>
+    <h2>⚙ 设置</h2>
+
+    <h3>AI 服务（OpenAI 兼容）</h3>
+    <label>API 地址 Base URL</label>
+    <input type="text" id="cfg-url" placeholder="https://api.deepseek.com/v1">
+    <label>API Key</label>
+    <input type="password" id="cfg-key" placeholder="sk-...">
+    <label>模型 ID</label>
+    <input type="text" id="cfg-model" placeholder="deepseek-chat">
+
+    <h3>角色</h3>
+    <label>角色名</label>
+    <input type="text" id="cfg-name" placeholder="雪音">
+    <label>角色人设（System Prompt）</label>
+    <textarea id="cfg-persona" placeholder="温柔的高中文学少女…"></textarea>
+    <div class="preset-chips">
+      <span class="chip" data-preset="0">🌸 元气甜妹</span>
+      <span class="chip" data-preset="1">📚 高冷学姐</span>
+      <span class="chip" data-preset="2">🎀 傲娇妹妹</span>
+    </div>
+    <label>你的名字</label>
+    <input type="text" id="cfg-username" placeholder="主角">
+
+    <h3>角色立绘</h3>
+    <label>上传立绘（可多选）。文件名含 开心/happy、害羞/shy、生气/angry、伤心/sad、惊讶/surprised、平静/normal 关键词的图会自动绑定对应表情；其余第一张作为默认立绘</label>
+    <input type="file" id="cfg-sprite" accept="image/*" multiple>
+    <div style="margin-top:8px"><button class="btn ghost small" id="btn-sprite-reset">↩ 恢复默认立绘</button></div>
+
+    <h3>语音（TTS）</h3>
+    <label>语音引擎</label>
+    <select id="cfg-ttsprovider">
+      <option value="fish">🎵 Fish Audio 云端（S2.1 Pro Free，效果最佳）</option>
+      <option value="browser">🖥 浏览器内置（离线免费，效果一般）</option>
+    </select>
+
+    <div id="fish-config">
+      <label>Fish Audio API Key（必填）</label>
+      <input type="password" id="cfg-fishkey" placeholder="在 fish.audio/app/api-keys 创建">
+      <label>音色 reference_id（不填使用官方默认音色）</label>
+      <input type="text" id="cfg-fishvoice" placeholder="如 933563129e564b19a115bedd57b7406a">
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+        <button class="btn small" id="btn-voice-picker">🎵 音色库选音色</button>
+        <span id="fish-voice-name" style="font-size:.85rem;color:var(--accent)"></span>
+      </div>
+      <label>API 代理地址（仅网页版跨域时需要；APK 内直连无需填写）</label>
+      <input type="text" id="cfg-fishproxy" placeholder="https://your-proxy.workers.dev">
+      <details style="margin-top:10px;background:rgba(142,197,232,.08);border-radius:8px;padding:10px 12px">
+        <summary style="cursor:pointer;color:var(--accent);font-size:.9rem">📖 Fish Audio 接入教程（点开）</summary>
+        <div style="font-size:.85rem;line-height:1.7;margin-top:8px;color:#c9d8e8">
+          <b>① 领 API Key（2 分钟）</b><br>
+          打开 <b>fish.audio</b> → 注册账号（支持邮箱/Google）→ 进入 API Keys 页面 → 点 Create New Key → <b>立刻复制保存</b>（只显示一次）。免费模型 <b>s2.1-pro-free</b> 无需绑卡。<br>
+          <b>② 挑音色（三种方式）</b><br>
+          ・最简单：点上面的「🎵 音色库选音色」，搜「少女」「萝莉」「御姐」「少年」等关键词，试听后一键选用；<br>
+          ・官网选：fish.audio 首页浏览社区音色，点进喜欢的音色详情页，复制它的音色 ID 填到上面；<br>
+          ・克隆专属音色：官网录 10~30 秒音频即可克隆出独一无二的声线。<br>
+          <b>③ 语气控制</b><br>
+          App 会自动按角色情绪加语气标签：开心→[excited]、生气→[angry]、伤心→[sad]、害羞→[soft tone]，无需手动设置。<br>
+          <b>④ 注意</b><br>
+          ・免费期到 <b>2026-11-30</b>（官方公告），之后可能收费或结束免费；<br>
+          ・网页版直连会被浏览器跨域拦截，需在上方填一个 CORS 代理（APK 版无此问题）。
+        </div>
+      </details>
+    </div>
+
+    <div id="browser-tts-config">
+      <label>朗读语言</label>
+      <select id="cfg-ttslang">
+        <option value="zh-CN">中文</option>
+        <option value="ja-JP">日本語</option>
+      </select>
+      <label>语速 <span id="lbl-rate">1.0</span></label>
+      <input type="range" id="cfg-rate" min="0.5" max="2" step="0.1" value="1">
+      <label>音调 <span id="lbl-pitch">1.0</span></label>
+      <input type="range" id="cfg-pitch" min="0.5" max="2" step="0.1" value="1.1">
+    </div>
+
+    <h3>演出</h3>
+    <label>背景场景</label>
+    <select id="cfg-scene">
+      <option value="scene-default">🌸 樱花之丘</option>
+      <option value="scene-sunset">🌇 黄昏天台</option>
+      <option value="scene-night">🌃 星空夜下</option>
+      <option value="scene-school">🏫 放学教室</option>
+    </select>
+
+    <h3>🎨 外观</h3>
+    <label>界面主题</label>
+    <select id="cfg-theme">
+      <option value="dark">🌙 夜间模式（深色）</option>
+      <option value="light">☀️ 日间模式（浅色）</option>
+    </select>
+    <label>对话字号 <span id="lbl-font">1.12</span>rem</label>
+    <input type="range" id="cfg-font" min="0.9" max="1.5" step="0.02" value="1.12">
+    <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
+      <input type="checkbox" id="cfg-typewriter" style="accent-color:var(--primary);width:16px;height:16px">
+      启用打字机效果（关闭则台词瞬间显示）
+    </label>
+
+    <h3>ℹ️ 关于与更新</h3>
+    <div style="font-size:.9rem;color:#c9b8d8;margin-bottom:10px">
+      当前版本：<b style="color:var(--accent)" id="about-version"></b>（<span id="about-date"></span>）
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn small" id="btn-check-update">🔄 检查版本更新</button>
+      <button class="btn ghost small" id="btn-changelog">📋 更新日志</button>
+    </div>
+    <label style="margin-top:12px">GitHub 仓库（owner/repo，检查更新将读取其最新 Release）</label>
+    <input type="text" id="cfg-repo" placeholder="lcz/shinsekai-lite">
+    <label style="margin-top:12px">自定义更新清单地址（可选，优先级低于 GitHub 仓库）</label>
+    <input type="text" id="cfg-updatesurl" placeholder="https://example.com/shinsekai-lite.json">
+    <details style="margin-top:10px;background:rgba(142,197,232,.08);border-radius:8px;padding:10px 12px">
+      <summary style="cursor:pointer;color:var(--accent);font-size:.9rem">更新清单 JSON 格式</summary>
+      <div style="font-size:.8rem;margin-top:8px;color:#c9d8e8;font-family:monospace;white-space:pre-wrap">{ "version": "1.4.0", "notes": "更新说明…", "url": "新版下载地址" }</div>
+    </details>
+
+    <div style="margin-top:22px;display:flex;gap:8px">
+      <button class="btn" id="btn-save" style="flex:1">💾 保存设置</button>
+      <button class="btn ghost" id="btn-clear">🗑 清空对话</button>
+    </div>
+  </div>
+
+  <!-- 更新日志 -->
+  <div id="changelog-panel" style="position:absolute;inset:0;background:rgba(10,8,18,.85);z-index:40;display:none;overflow-y:auto;padding:30px 8vw;backdrop-filter:blur(6px)">
+    <h2 style="color:var(--primary);margin-bottom:6px">📋 更新日志</h2>
+    <div id="cl-current" style="font-size:.9rem;color:#a898c0;margin-bottom:16px"></div>
+    <button class="btn small" id="btn-close-changelog" style="margin-bottom:14px">关闭</button>
+    <div id="changelog-list"></div>
+  </div>
+
+  <div id="toast"></div>
+
+  <!-- 音色库选择器 -->
+  <div id="voice-picker">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h2 style="color:var(--primary)">🎵 Fish Audio 音色库</h2>
+      <button class="btn ghost small" id="vp-close">✕ 关闭</button>
+    </div>
+    <div id="vp-head">
+      <input type="text" id="vp-query" placeholder="搜索音色：少女 / 萝莉 / 御姐 / 少年 / anime…">
+      <select id="vp-lang" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:9px;color:var(--text)">
+        <option value="">全部语言</option>
+        <option value="zh">中文</option>
+        <option value="ja">日语</option>
+        <option value="en">英语</option>
+      </select>
+      <button class="btn small" id="vp-search">🔍 搜索</button>
+    </div>
+    <div style="font-size:.8rem;color:#a898c0;margin-bottom:8px">点「试听」先听再选，「选用」即设为角色音色</div>
+    <div id="vp-list"></div>
+    <button class="btn ghost" id="vp-more" style="margin-top:10px">加载更多…</button>
+  </div>
+</div>
+
+<script>
+// ============ 版本与更新日志 ============
+const APP_VERSION = "1.4.0";
+const BUILD_DATE = "2026-11-28";
+const DEFAULT_REPO = ""; // GitHub 仓库 owner/repo，发布后填入
+const CHANGELOG = [
+  { ver: "1.4.0", date: "2026-11-28", items: [
+    "🎨 外观设置：新增夜间/日间模式一键切换",
+    "🔤 对话字号可调（0.9~1.5rem）",
+    "⌨️ 打字机效果可开关",
+    "🔄 检查版本更新（支持配置远程更新清单）",
+    "📋 内置更新日志查看"
+  ]},
+  { ver: "1.3.0", date: "2026-11-28", items: [
+    "🎵 接入 Fish Audio 云端语音（S2.1 Pro Free）",
+    "🎤 内置音色库：搜索、试听、一键选用",
+    "🎭 角色情绪自动转语气标签（excited/angry/sad…）",
+    "📖 内置 Fish Audio 接入教程"
+  ]},
+  { ver: "1.2.0", date: "2026-11-28", items: [
+    "🖼 自定义立绘导入（多图按文件名绑定表情）",
+    "↩ 一键恢复默认立绘"
+  ]},
+  { ver: "1.1.0", date: "2026-11-28", items: [
+    "💗 好感度系统",
+    "🌸 3 个角色预设 + 自定义人设",
+    "🎬 4 套背景场景切换",
+    "📜 对话历史面板"
+  ]},
+  { ver: "1.0.0", date: "2026-11-28", items: [
+    "✨ 首发：Galgame 风格 AI 对话",
+    "🔌 任意 OpenAI 兼容 API 接入",
+    "🔊 浏览器 TTS 语音朗读",
+    "📱 Android APK 打包（Capacitor）"
+  ]}
+];
+function compareVer(a, b) {
+  const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+  }
+  return 0;
+}
+async function checkUpdate() {
+  const repo = cfg.repo || DEFAULT_REPO;
+  if (!repo && !cfg.updatesUrl) {
+    toast(`当前 v${APP_VERSION} · 请在设置里填写 GitHub 仓库（owner/repo）以联网检查更新`);
+    return;
+  }
+  try {
+    let latest = "", notes = "", apkUrl = "";
+    if (repo) {
+      // GitHub Releases 模式：读取仓库最新 Release
+      const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { cache: "no-store" });
+      if (res.status === 404) throw new Error("仓库或 Release 不存在，检查 owner/repo 是否正确");
+      if (!res.ok) throw new Error("GitHub API HTTP " + res.status);
+      const rel = await res.json();
+      latest = (rel.tag_name || "").replace(/^v/i, "");
+      notes = rel.body || "";
+      const asset = (rel.assets || []).find(a => /\.(apk)$/i.test(a.name)) || (rel.assets || [])[0];
+      if (asset) apkUrl = asset.browser_download_url;
+    } else {
+      // 自建清单模式
+      const res = await fetch(cfg.updatesUrl, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      latest = (data.version || "").trim();
+      notes = data.notes || "";
+      apkUrl = data.url || "";
+    }
+    if (compareVer(latest, APP_VERSION) > 0) {
+      toast(`🎉 发现新版本 v${latest}！${(notes || "").replace(/\r?\n/g, " ").slice(0, 80)}`);
+      if (apkUrl) { toast("⬇ 新版下载: " + apkUrl); }
+    } else {
+      toast(`✔ 已是最新版本 v${APP_VERSION}`);
+    }
+  } catch (e) {
+    toast("检查更新失败: " + (e instanceof TypeError ? "网络不可达（GitHub API 需可访问）" : e.message));
+  }
+}
+function renderChangelog() {
+  $("cl-current").textContent = `当前版本 v${APP_VERSION} · 构建日期 ${BUILD_DATE}`;
+  const list = $("changelog-list");
+  list.innerHTML = "";
+  CHANGELOG.forEach(entry => {
+    const box = document.createElement("div");
+    box.className = "hist-item";
+    const head = document.createElement("div");
+    const isCur = entry.ver === APP_VERSION;
+    head.innerHTML = `<b>v${entry.ver}</b> <span style="color:#a898c0;font-size:.85rem">${entry.date}</span>` +
+      (isCur ? ` <span style="color:var(--accent);font-size:.8rem">当前版本</span>` : "");
+    const ul = document.createElement("ul");
+    ul.style.cssText = "margin:8px 0 0 18px;font-size:.9rem;line-height:1.8";
+    entry.items.forEach(it => { const li = document.createElement("li"); li.textContent = it; ul.appendChild(li); });
+    box.appendChild(head); box.appendChild(ul);
+    list.appendChild(box);
+  });
+}
+
+// ============ 状态 ============
+const PRESETS = [
+  { name: "小樱", persona: "你是小樱，一个元气满满的甜妹。说话活泼可爱，喜欢用颜文字和语气词（呢、哦、啦）。对玩家非常热情。", scene: "scene-default" },
+  { name: "冰室学姐", persona: "你是冰室雪乃，高冷优雅的文学学姐。说话简洁克制，偶尔毒舌但内心关心玩家，喜欢引用文学作品。", scene: "scene-night" },
+  { name: "小茜", persona: "你是小茜，玩家的傲娇妹妹。嘴上总是嫌弃哥哥（哼、笨蛋），但实际很依赖他，会不经意流露关心。", scene: "scene-school" }
+];
+const EMOTIONS = ["开心", "害羞", "生气", "伤心", "惊讶", "平静"];
+
+let cfg = {
+  url: "https://api.deepseek.com/v1",
+  key: "", model: "deepseek-chat",
+  name: "小樱", persona: PRESETS[0].persona,
+  username: "你", ttslang: "zh-CN", rate: 1, pitch: 1.1,
+  scene: "scene-default", ttsOn: true,
+  sprites: null,   // {normal, happy, shy, angry, sad, surprised} -> dataURL
+  ttsProvider: "fish",
+  fishKey: "", fishVoice: "", fishVoiceName: "", fishModel: "s2.1-pro-free", fishProxy: "",
+  theme: "dark", fontSize: 1.12, typewriter: true, updatesUrl: "",
+  repo: ""
+};
+let history = [];       // {role, content}
+let affinity = 0;
+let typing = false, typeTimer = null, fullText = "";
+
+const $ = id => document.getElementById(id);
+
+// ============ 初始化 ============
+function loadStore() {
+  try {
+    const s = JSON.parse(localStorage.getItem("shinsekai_lite_cfg") || "null");
+    if (s) cfg = { ...cfg, ...s };
+    history = JSON.parse(localStorage.getItem("shinsekai_lite_hist") || "[]");
+    affinity = parseInt(localStorage.getItem("shinsekai_lite_aff") || "0");
+  } catch (e) {}
+  applyCfg();
+}
+function saveStore() {
+  localStorage.setItem("shinsekai_lite_cfg", JSON.stringify(cfg));
+  localStorage.setItem("shinsekai_lite_hist", JSON.stringify(history.slice(-60)));
+  localStorage.setItem("shinsekai_lite_aff", String(affinity));
+}
+function applyCfg() {
+  $("char-name").textContent = "✦ " + cfg.name;
+  $("stage").className = cfg.scene;
+  $("affinity-val").textContent = affinity;
+  $("btn-tts-toggle").textContent = cfg.ttsOn ? "🔊 语音: 开" : "🔇 语音: 关";
+  // 表单回填
+  $("cfg-url").value = cfg.url; $("cfg-key").value = cfg.key;
+  $("cfg-model").value = cfg.model; $("cfg-name").value = cfg.name;
+  $("cfg-persona").value = cfg.persona; $("cfg-username").value = cfg.username;
+  $("cfg-ttslang").value = cfg.ttslang; $("cfg-rate").value = cfg.rate;
+  $("cfg-pitch").value = cfg.pitch; $("cfg-scene").value = cfg.scene;
+  $("lbl-rate").textContent = cfg.rate; $("lbl-pitch").textContent = cfg.pitch;
+  $("cfg-ttsprovider").value = cfg.ttsProvider;
+  $("cfg-fishkey").value = cfg.fishKey; $("cfg-fishvoice").value = cfg.fishVoice;
+  $("cfg-fishproxy").value = cfg.fishProxy;
+  $("fish-voice-name").textContent = cfg.fishVoiceName ? "已选: " + cfg.fishVoiceName : "";
+  $("cfg-theme").value = cfg.theme;
+  $("cfg-font").value = cfg.fontSize; $("lbl-font").textContent = cfg.fontSize;
+  $("cfg-typewriter").checked = cfg.typewriter;
+  $("cfg-updatesurl").value = cfg.updatesUrl;
+  $("cfg-repo").value = cfg.repo;
+  $("about-version").textContent = "v" + APP_VERSION; $("about-date").textContent = BUILD_DATE;
+  document.body.classList.toggle("light", cfg.theme === "light");
+  document.documentElement.style.setProperty("--dlg-font", cfg.fontSize + "rem");
+  toggleTtsUI();
+  applySprite();
+}
+function toggleTtsUI() {
+  const fish = cfg.ttsProvider === "fish";
+  $("fish-config").style.display = fish ? "" : "none";
+  $("browser-tts-config").style.display = fish ? "none" : "";
+}
+function applySprite() {
+  const svg = $("sprite"), img = $("custom-sprite"), hint = $("sprite-hint");
+  if (cfg.sprites && cfg.sprites.normal) {
+    svg.style.display = "none"; img.style.display = "block";
+    img.src = cfg.sprites.normal;
+    hint.style.display = "block";
+  } else {
+    svg.style.display = ""; img.style.display = "none";
+    hint.style.display = "none";
+  }
+}
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 2200);
+}
+
+// ============ 立绘表情 ============
+function setEmotion(emo) {
+  const w = $("sprite-wrap");
+  // 自定义立绘模式：切换图片
+  if (cfg.sprites && cfg.sprites.normal) {
+    $("custom-sprite").src = cfg.sprites[emo] || cfg.sprites.normal;
+    w.classList.remove("bounce"); void w.offsetWidth; w.classList.add("bounce");
+    return;
+  }
+  const open = $("eyes-open"), happy = $("eyes-happy"), big = $("eyes-big"), closed = $("eyes-closed");
+  [open, happy, big, closed].forEach(g => g.style.display = "none");
+  $("blush").style.opacity = 0;
+  const browL = $("brow-l"), browR = $("brow-r"), mouth = $("mouth");
+  browL.setAttribute("d", "M108 145 Q120 138 132 144");
+  browR.setAttribute("d", "M168 144 Q180 138 192 145");
+  switch (emo) {
+    case "开心":
+      happy.style.display = ""; mouth.setAttribute("d", "M136 198 Q150 214 164 198");
+      break;
+    case "害羞":
+      closed.style.display = ""; $("blush").style.opacity = 1;
+      mouth.setAttribute("d", "M142 204 Q150 209 158 204");
+      break;
+    case "生气":
+      open.style.display = "";
+      browL.setAttribute("d", "M108 138 Q120 146 132 142");
+      browR.setAttribute("d", "M168 142 Q180 146 192 138");
+      mouth.setAttribute("d", "M138 208 Q150 200 162 208");
+      break;
+    case "伤心":
+      open.style.display = "";
+      browL.setAttribute("d", "M108 146 Q120 140 132 150");
+      browR.setAttribute("d", "M168 150 Q180 140 192 146");
+      mouth.setAttribute("d", "M140 208 Q150 201 160 208");
+      break;
+    case "惊讶":
+      big.style.display = ""; mouth.setAttribute("d", "M146 200 Q150 212 154 200");
+      break;
+    default:
+      open.style.display = ""; mouth.setAttribute("d", "M140 202 Q150 210 160 202");
+  }
+  w.classList.remove("bounce"); void w.offsetWidth; w.classList.add("bounce");
+}
+
+// ============ 立绘导入 ============
+const EMO_KEYS = {
+  happy:   ["开心", "高兴", "笑", "happy", "smile"],
+  shy:     ["害羞", "脸红", "shy", "blush"],
+  angry:   ["生气", "愤怒", "angry", "mad"],
+  sad:     ["伤心", "难过", "哭", "sad", "cry"],
+  surprised:["惊讶", "吃惊", "surprised", "shock"],
+  normal:  ["平静", "正常", "默认", "normal", "default", "stand"]
+};
+function matchEmotion(name) {
+  const lower = name.toLowerCase();
+  for (const emo of Object.keys(EMO_KEYS)) {
+    if (EMO_KEYS[emo].some(k => lower.includes(k))) return emo;
+  }
+  return null;
+}
+function resizeImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxH = 1100, scale = Math.min(1, maxH / img.height);
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        const mime = file.type === "image/png" ? "image/png" : "image/jpeg";
+        resolve(c.toDataURL(mime, 0.88));
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+$("cfg-sprite").addEventListener("change", async e => {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  toast("正在处理立绘…");
+  const map = {}; let defaultURL = null; let bound = [];
+  try {
+    for (const f of files) {
+      const url = await resizeImage(f);
+      const emo = matchEmotion(f.name);
+      if (emo) { map[emo] = url; bound.push(f.name + " → " + emo); }
+      else if (!defaultURL) defaultURL = url;
+    }
+    if (!map.normal) map.normal = defaultURL || Object.values(map)[0];
+    if (!map.normal) { toast("未识别到可用立绘"); return; }
+    cfg.sprites = map;
+    saveStore(); applySprite(); setEmotion("normal");
+    toast("立绘已导入 ✔ " + (bound.length ? `（表情绑定: ${bound.join(", ")}）` : "（未绑定表情，全部使用默认图）"));
+  } catch (err) {
+    toast("立绘导入失败: " + err.message);
+  }
+  e.target.value = "";
+});
+$("btn-sprite-reset").onclick = () => {
+  cfg.sprites = null; saveStore(); applySprite(); setEmotion("开心");
+  toast("已恢复默认立绘");
+};
+
+// ============ 打字机 ============
+function typeText(text, cb) {
+  clearInterval(typeTimer);
+  const el = $("dialog-text");
+  fullText = text;
+  if (!cfg.typewriter) {
+    typing = false;
+    el.innerHTML = ""; el.appendChild(document.createTextNode(text));
+    cb && cb(); return;
+  }
+  el.innerHTML = '<span class="cursor">▌</span>';
+  let i = 0;
+  typing = true;
+  typeTimer = setInterval(() => {
+    if (i >= text.length) {
+      clearInterval(typeTimer); typing = false;
+      el.innerHTML = ""; el.appendChild(document.createTextNode(text));
+      cb && cb(); return;
+    }
+    const cur = el.querySelector(".cursor");
+    cur.insertAdjacentText("beforebegin", text[i++]);
+  }, 40);
+}
+$("stage").addEventListener("click", e => {
+  if (typing && !e.target.closest("button, textarea, input")) {
+    clearInterval(typeTimer); typing = false;
+    $("dialog-text").innerHTML = ""; $("dialog-text").appendChild(document.createTextNode(fullText));
+  }
+});
+
+// ============ TTS ============
+const FISH_TAGS = { "开心": "excited", "害羞": "soft tone", "生气": "angry", "伤心": "sad", "惊讶": "surprised" };
+let fishAudio = null, fishPreview = null;
+
+function speak(text, emo) {
+  if (!cfg.ttsOn) return;
+  if (cfg.ttsProvider === "fish" && cfg.fishKey) speakFish(text, emo);
+  else speakBrowser(text);
+}
+function speakBrowser(text) {
+  if (!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const voices = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith(cfg.ttslang.slice(0, 2)));
+  if (voices.length) u.voice = voices[0];
+  u.lang = cfg.ttslang; u.rate = cfg.rate; u.pitch = cfg.pitch;
+  speechSynthesis.speak(u);
+}
+async function speakFish(text, emo) {
+  try {
+    stopFishAudio();
+    const tag = FISH_TAGS[emo];
+    const t = tag ? `[${tag}] ${text}` : text;
+    const base = (cfg.fishProxy || "https://api.fish.audio").replace(/\/+$/, "");
+    const res = await fetch(base + "/v1/tts", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + cfg.fishKey,
+        "Content-Type": "application/json",
+        "model": cfg.fishModel || "s2.1-pro-free"
+      },
+      body: JSON.stringify({ text: t, reference_id: cfg.fishVoice || undefined, format: "mp3" })
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Fish API ${res.status}: ${errText.slice(0, 160)}`);
+    }
+    const blob = await res.blob();
+    fishAudio = new Audio(URL.createObjectURL(blob));
+    fishAudio.play();
+  } catch (e) {
+    if (e instanceof TypeError) {
+      toast("TTS 连接失败：网页版直连 Fish Audio 会被跨域拦截，请在设置里填 API 代理地址；APK 版无需代理");
+    } else {
+      toast("TTS 失败: " + e.message);
+    }
+  }
+}
+function stopFishAudio() {
+  if (fishAudio) { fishAudio.pause(); fishAudio = null; }
+  if (window.speechSynthesis) speechSynthesis.cancel();
+}
+if (window.speechSynthesis) speechSynthesis.getVoices(); // 预热
+
+// ============ Fish 音色库 ============
+async function fetchVoices(pageNum, query, lang) {
+  const base = (cfg.fishProxy || "https://api.fish.audio").replace(/\/+$/, "");
+  const p = new URLSearchParams({ page_size: "20", page_number: String(pageNum), sort_by: "task_count" });
+  if (query) p.set("title", query);
+  if (lang) p.set("language", lang);
+  const res = await fetch(base + "/model?" + p.toString(), {
+    headers: { "Authorization": "Bearer " + cfg.fishKey }
+  });
+  if (!res.ok) throw new Error(`音色列表 ${res.status}: ${(await res.text()).slice(0, 160)}`);
+  return res.json();
+}
+let vpPage = 1;
+function voiceCard(v) {
+  const d = document.createElement("div");
+  d.className = "voice-card";
+  const info = document.createElement("div");
+  info.className = "v-info";
+  info.innerHTML = `<div class="v-title">${(v.title || "未命名").replace(/</g, "&lt;")}</div>
+    <div class="v-meta">👍 ${(v.like_count ?? 0)} · ${(v.languages || []).join("/")} · ${(v.tags || []).slice(0, 4).join(" / ")}</div>`;
+  const acts = document.createElement("div");
+  acts.className = "v-actions";
+  const btnPlay = document.createElement("button");
+  btnPlay.className = "btn ghost small"; btnPlay.textContent = "▶ 试听";
+  const sample = v.samples && v.samples[0] && v.samples[0].audio;
+  btnPlay.onclick = () => {
+    if (!sample) { toast("该音色没有试听样本"); return; }
+    if (fishPreview) fishPreview.pause();
+    fishPreview = new Audio(sample);
+    fishPreview.play();
+  };
+  const btnUse = document.createElement("button");
+  btnUse.className = "btn small"; btnUse.textContent = "✓ 选用";
+  btnUse.onclick = () => {
+    cfg.fishVoice = v._id; cfg.fishVoiceName = v.title || v._id;
+    saveStore(); applyCfg();
+    $("voice-picker").classList.remove("show");
+    toast("音色已选用: " + cfg.fishVoiceName);
+  };
+  acts.appendChild(btnPlay); acts.appendChild(btnUse);
+  d.appendChild(info); d.appendChild(acts);
+  return d;
+}
+async function vpLoad(reset) {
+  if (reset) { vpPage = 1; $("vp-list").innerHTML = "加载中…"; }
+  try {
+    const data = await fetchVoices(vpPage, $("vp-query").value.trim(), $("vp-lang").value);
+    const list = $("vp-list");
+    if (reset) list.innerHTML = "";
+    const items = data.items || [];
+    if (!items.length && reset) { list.innerHTML = "<p style='color:#999'>没有找到音色，换个关键词试试～</p>"; }
+    items.forEach(v => list.appendChild(voiceCard(v)));
+    vpPage++;
+    $("vp-more").style.display = (data.has_more === false || !items.length) ? "none" : "";
+  } catch (e) {
+    $("vp-list").innerHTML = "";
+    toast(e instanceof TypeError ? "连接失败：网页版需要先填代理地址" : e.message);
+  }
+}
+$("btn-voice-picker").onclick = () => { $("voice-picker").classList.add("show"); vpLoad(true); };
+$("vp-close").onclick = () => { $("voice-picker").classList.remove("show"); if (fishPreview) fishPreview.pause(); };
+$("vp-search").onclick = () => vpLoad(true);
+$("vp-query").addEventListener("keydown", e => { if (e.key === "Enter") vpLoad(true); });
+$("vp-more").onclick = () => vpLoad(false);
+
+// ============ LLM 调用 ============
+async function callLLM(userMsg) {
+  const sys = `你是「${cfg.name}」，一款 Galgame 角色扮演游戏中的角色，正在和「${cfg.username}」对话。
+
+【角色设定】
+${cfg.persona}
+
+【输出格式要求——必须严格遵守】
+每次回复的第一行必须是情绪标签，只能是这几个之一：[${EMOTIONS.join("/")}]（带方括号）。
+第二行开始是角色的台词，台词要口语化、有 Galgame 味道，长度 30~120 字，可以带一点动作描写（用括号）。
+不要出戏，不要提及你是 AI 或模型。`;
+
+  const msgs = [{ role: "system", content: sys }];
+  history.forEach(h => msgs.push({ role: h.role === "user" ? "user" : "assistant", content: h.content }));
+  msgs.push({ role: "user", content: userMsg });
+
+  const res = await fetch(cfg.url.replace(/\/+$/, "") + "/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + cfg.key },
+    body: JSON.stringify({ model: cfg.model, messages: msgs, temperature: 0.9, max_tokens: 400 })
+  });
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error(`API 错误 ${res.status}: ${t.slice(0, 200)}`);
+  }
+  const data = await res.json();
+  return data.choices[0].message.content.trim();
+}
+
+// ============ 发送流程 ============
+async function send() {
+  const input = $("user-input");
+  const text = input.value.trim();
+  if (!text || typing) return;
+  if (!cfg.key) { openSettings(); toast("请先在设置里填 API Key 哦～"); return; }
+
+  input.value = "";
+  input.style.height = "auto";
+  history.push({ role: "user", content: text });
+  $("char-name").textContent = "✦ " + cfg.username;
+  typeText(text);
+  $("btn-send").disabled = true;
+
+  try {
+    const raw = await callLLM(text);
+    // 解析情绪标签
+    let emo = "平静", line = raw;
+    const m = raw.match(/^\s*[【\[]([^】\]]{1,4})[】\]]\s*/);
+    if (m && EMOTIONS.includes(m[1])) { emo = m[1]; line = raw.slice(m[0].length).trim(); }
+    setEmotion(emo);
+    // 好感度：情绪影响
+    const delta = { "开心": 2, "害羞": 3, "生气": -1, "伤心": 0, "惊讶": 1, "平静": 1 }[emo] ?? 1;
+    affinity = Math.max(-100, Math.min(100, affinity + delta));
+    $("affinity-val").textContent = affinity;
+
+    history.push({ role: "assistant", content: line });
+    saveStore();
+    $("char-name").textContent = "✦ " + cfg.name;
+    typeText(line, () => speak(line, emo));
+  } catch (err) {
+    $("char-name").textContent = "✦ 系统";
+    typeText("❌ " + err.message);
+  } finally {
+    $("btn-send").disabled = false;
+    $("user-input").focus();
+  }
+}
+
+// ============ 历史面板 ============
+function renderHistory() {
+  const list = $("history-list");
+  list.innerHTML = history.length ? "" : "<p style='color:#999'>还没有对话记录～</p>";
+  history.forEach(h => {
+    const d = document.createElement("div");
+    d.className = "hist-item";
+    d.innerHTML = `<b>${h.role === "user" ? cfg.username : cfg.name}：</b>`;
+    d.appendChild(document.createTextNode(h.content));
+    list.appendChild(d);
+  });
+}
+
+// ============ 事件绑定 ============
+$("btn-send").onclick = send;
+$("user-input").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+});
+$("user-input").addEventListener("input", function () {
+  this.style.height = "auto"; this.style.height = Math.min(this.scrollHeight, 120) + "px";
+});
+
+$("btn-settings").onclick = openSettings;
+function openSettings() { $("settings").classList.add("open"); }
+$("close-settings").onclick = () => $("settings").classList.remove("open");
+
+$("btn-history").onclick = () => { renderHistory(); $("history-panel").classList.add("show"); };
+$("btn-close-history").onclick = () => $("history-panel").classList.remove("show");
+
+$("btn-tts-toggle").onclick = () => {
+  cfg.ttsOn = !cfg.ttsOn;
+  if (!cfg.ttsOn && window.speechSynthesis) speechSynthesis.cancel();
+  applyCfg(); saveStore();
+  toast(cfg.ttsOn ? "语音已开启" : "语音已关闭");
+};
+
+$("btn-scene").onclick = () => {
+  const scenes = ["scene-default", "scene-sunset", "scene-night", "scene-school"];
+  cfg.scene = scenes[(scenes.indexOf(cfg.scene) + 1) % scenes.length];
+  applyCfg(); saveStore();
+};
+
+$("cfg-rate").oninput = e => $("lbl-rate").textContent = e.target.value;
+$("cfg-pitch").oninput = e => $("lbl-pitch").textContent = e.target.value;
+$("cfg-ttsprovider").onchange = e => { cfg.ttsProvider = e.target.value; toggleTtsUI(); };
+
+$("cfg-theme").onchange = e => { cfg.theme = e.target.value; document.body.classList.toggle("light", cfg.theme === "light"); saveStore(); };
+$("cfg-font").oninput = e => {
+  cfg.fontSize = +e.target.value; $("lbl-font").textContent = e.target.value;
+  document.documentElement.style.setProperty("--dlg-font", cfg.fontSize + "rem");
+};
+$("cfg-typewriter").onchange = e => { cfg.typewriter = e.target.checked; saveStore(); };
+
+$("btn-check-update").onclick = checkUpdate;
+$("btn-changelog").onclick = () => { renderChangelog(); $("changelog-panel").classList.add("show"); };
+$("btn-changelog-top").onclick = () => { renderChangelog(); $("changelog-panel").classList.add("show"); };
+$("btn-close-changelog").onclick = () => $("changelog-panel").classList.remove("show");
+
+document.querySelectorAll(".chip").forEach(chip => {
+  chip.onclick = () => {
+    const p = PRESETS[+chip.dataset.preset];
+    $("cfg-name").value = p.name; $("cfg-persona").value = p.persona; $("cfg-scene").value = p.scene;
+    toast("已载入预设「" + p.name + "」，保存后生效");
+  };
+});
+
+$("btn-save").onclick = () => {
+  cfg = {
+    ...cfg,
+    url: $("cfg-url").value.trim() || cfg.url,
+    key: $("cfg-key").value.trim(),
+    model: $("cfg-model").value.trim() || cfg.model,
+    name: $("cfg-name").value.trim() || "角色",
+    persona: $("cfg-persona").value.trim() || cfg.persona,
+    username: $("cfg-username").value.trim() || "你",
+    ttsProvider: $("cfg-ttsprovider").value,
+    fishKey: $("cfg-fishkey").value.trim(),
+    fishVoice: $("cfg-fishvoice").value.trim(),
+    fishProxy: $("cfg-fishproxy").value.trim(),
+    ttslang: $("cfg-ttslang").value,
+    rate: +$("cfg-rate").value, pitch: +$("cfg-pitch").value,
+    scene: $("cfg-scene").value,
+    theme: $("cfg-theme").value,
+    fontSize: +$("cfg-font").value,
+    typewriter: $("cfg-typewriter").checked,
+    updatesUrl: $("cfg-updatesurl").value.trim(),
+    repo: $("cfg-repo").value.trim()
+  };
+  saveStore(); applyCfg();
+  $("settings").classList.remove("open");
+  toast("设置已保存 ✔");
+};
+
+$("btn-clear").onclick = () => {
+  history = []; affinity = 0; saveStore(); applyCfg();
+  typeText("我们重新开始吧，" + cfg.username + "～");
+  toast("对话已清空");
+};
+
+// 启动
+loadStore();
+if (history.length) {
+  const last = history[history.length - 1];
+  $("char-name").textContent = "✦ " + (last.role === "user" ? cfg.username : cfg.name);
+  fullText = last.content;
+  $("dialog-text").innerHTML = ""; $("dialog-text").appendChild(document.createTextNode(last.content));
+  setEmotion("平静");
+} else {
+  setEmotion("开心");
+  typeText("欢迎来到新世界 Lite～点击「⚙ 设置」填入 API Key 和模型，就可以开始我们的故事啦！");
+}
+</script>
+</body>
+</html>

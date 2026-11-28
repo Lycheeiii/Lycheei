@@ -1,0 +1,10 @@
+{
+  "appId": "com.lcz.shinsekailite",
+  "appName": "新世界Lite",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}
