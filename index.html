@@ -629,7 +629,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.7.5";
+const APP_VERSION = "1.7.6";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -655,6 +655,11 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.7.6", date: "2026-11-28", items: [
+    "修复后半段语音失败：纯标点短句（如「……」）不再送去合成",
+    "合成失败自动重试一次；单句失败自动跳过，连续两句失败才停止",
+    "第一句就失败仍然弹完整错误详情，方便反馈定位"
+  ]},
   { ver: "1.7.5", date: "2026-11-28", items: [
     "修复分句流水线下响应错位导致的「响应不是音频（834字节乱码）」错误",
     "每个语音请求独立新建连接，不再复用旧连接；附带 gzip 解压兜底"
@@ -1139,7 +1144,10 @@ async function speakFish(text, emo, onEnd) {
       if (onEnd) onEnd();
       return;
     }
-    const segs = splitSegments(spoken).map(s => tag ? "[" + tag + "] " + s : s);
+    // 过滤纯标点/无实义句子（如「……」），Fish 对退化输入会返回极小的坏音频
+    const segs = splitSegments(spoken)
+      .filter(s => /[\u4e00-\u9fa5a-zA-Z0-9]/.test(s))
+      .map(s => tag ? "[" + tag + "] " + s : s);
     if (!segs.length) { if (onEnd) onEnd(); return; }
     // 新语音开始前，终止旧的流水线（否则旧的 done 等待会挂起）
     abortNativeSpeech();
@@ -1148,35 +1156,51 @@ async function speakFish(text, emo, onEnd) {
     const opts = t => ({ text: t, apiKey: cfg.fishKey, model: cfg.fishModel || "s2.1-pro-free", voiceId: cfg.fishVoice || "" });
     try {
       let next = 0;
-      let prepared = null;   // 下一句的合成 Promise（同一时刻只发 1 个请求，避免免费接口并发限流）
+      let pending = null;    // {seg, p} 下一句的合成任务（同一时刻只发 1 个请求，避免免费接口并发限流）
       const kick = () => {
-        if (!stop && next < segs.length && !prepared) {
-          const i = next++;
-          prepared = plugin.speak(opts(segs[i])).then(r => ({ path: r.path })).catch(e => ({ err: e }));
+        if (!stop && next < segs.length && !pending) {
+          const seg = segs[next++];
+          pending = { seg, p: plugin.speak(opts(seg)).then(r => ({ path: r.path })).catch(e => ({ err: e })) };
         }
       };
       const doneWait = () => new Promise(res => {
         fishDoneCb = res;
         setTimeout(() => { if (fishDoneCb === res) { fishDoneCb = null; res(); } }, 20000); // 超时兜底，避免事件丢失永久挂起
       });
-      let played = 0, lastErr = null;
-      while (!stop && next < segs.length) {
+      let played = 0, errStreak = 0;
+      while (!stop && (next < segs.length || pending)) {
         kick();
-        const r = await prepared;
-        prepared = null;
+        if (!pending) break;
+        let r = await pending.p;
         if (stop) return;
-        if (r.err) { lastErr = r.err; break; }
+        if (r.err) {
+          // 失败自动重试一次（服务器偶发截断）
+          await new Promise(res => setTimeout(res, 600));
+          if (stop) return;
+          r = await plugin.speak(opts(pending.seg)).then(x => ({ path: x.path })).catch(e => ({ err: e }));
+        }
+        pending = null;
+        if (r.err) {
+          errStreak++;
+          if (played === 0) {
+            showError("语音合成失败", (r.err && r.err.message) || String(r.err));
+            if (onEnd) onEnd();
+            return;
+          }
+          if (errStreak >= 2) {
+            toast("连续两句合成失败，本段语音停止：" + ((r.err && r.err.message) || String(r.err)).slice(0, 60));
+            if (onEnd) onEnd();
+            return;
+          }
+          continue;   // 单句失败：跳过这句，继续播后面的
+        }
+        errStreak = 0;
         kick();          // 播这句的同时，预合成下一句（同一时刻仍只有 1 个网络请求）
         await plugin.play({ path: r.path });
         await doneWait();
         played++;
       }
       if (stop) return;
-      if (lastErr && played === 0) {
-        showError("语音合成失败", (lastErr && lastErr.message) || String(lastErr));
-      } else if (lastErr) {
-        toast("后半段语音合成失败：" + ((lastErr && lastErr.message) || String(lastErr)));
-      }
       if (onEnd) onEnd();
     } catch (e) {
       stop = true;
