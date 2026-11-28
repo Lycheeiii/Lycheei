@@ -629,7 +629,7 @@
 
 <script>
 // ============ 版本与更新日志 ============
-const APP_VERSION = "1.7.6";
+const APP_VERSION = "1.8.0";
 const BUILD_DATE = "2026-11-28";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 // 织烟 Q 版默认立绘（内嵌 webp）
@@ -655,6 +655,11 @@ function getSpriteSrc() {
   return s.src;
 }
 const CHANGELOG = [
+  { ver: "1.8.0", date: "2026-11-28", items: [
+    "语音自然度重构：整段一次流式合成，情绪语调随上下文连贯，不再逐句拼接",
+    "Fish Audio stream:true 边合成边下发，本地代理转发，出声等待依然短",
+    "流式不可用时自动退回分句流水线兜底"
+  ]},
   { ver: "1.7.6", date: "2026-11-28", items: [
     "修复后半段语音失败：纯标点短句（如「……」）不再送去合成",
     "合成失败自动重试一次；单句失败自动跳过，连续两句失败才停止",
@@ -1094,8 +1099,8 @@ const IS_NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && wi
 let fishDoneCb = null;
 let currentNativeAbort = null;   // 当前分句流水线的中断函数
 if (IS_NATIVE && window.Capacitor.Plugins.FishTTS) {
-  window.Capacitor.Plugins.FishTTS.addListener("done", () => {
-    if (fishDoneCb) { const cb = fishDoneCb; fishDoneCb = null; cb(); }
+  window.Capacitor.Plugins.FishTTS.addListener("done", (data) => {
+    if (fishDoneCb) { const cb = fishDoneCb; fishDoneCb = null; cb(data); }
   });
 }
 // 终止正在进行的原生语音流水线
@@ -1136,7 +1141,7 @@ async function speakFish(text, emo, onEnd) {
   const spoken = stripNarration(text);
   const tag = FISH_TAGS[emo];
   if (!spoken) { if (onEnd) onEnd(); return; }
-  // APK 原生通道：分句流水线——边播这句，边预合成下一句
+  // APK 原生通道：首选整段流式播放（一次合成、情绪语调连贯、边合成边播），失败退回分句流水线
   if (IS_NATIVE) {
     const plugin = window.Capacitor.Plugins.FishTTS;
     if (!plugin) {
@@ -1144,17 +1149,41 @@ async function speakFish(text, emo, onEnd) {
       if (onEnd) onEnd();
       return;
     }
-    // 过滤纯标点/无实义句子（如「……」），Fish 对退化输入会返回极小的坏音频
-    const segs = splitSegments(spoken)
-      .filter(s => /[\u4e00-\u9fa5a-zA-Z0-9]/.test(s))
-      .map(s => tag ? "[" + tag + "] " + s : s);
-    if (!segs.length) { if (onEnd) onEnd(); return; }
-    // 新语音开始前，终止旧的流水线（否则旧的 done 等待会挂起）
-    abortNativeSpeech();
-    let stop = false;
-    currentNativeAbort = () => { stop = true; try { plugin.stop(); } catch (e) {} };
+    const fullText = tag ? "[" + tag + "] " + spoken : spoken;
     const opts = t => ({ text: t, apiKey: cfg.fishKey, model: cfg.fishModel || "s2.1-pro-free", voiceId: cfg.fishVoice || "" });
+    const doneWait = ms => new Promise(res => {
+      fishDoneCb = res;
+      setTimeout(() => { if (fishDoneCb === res) { fishDoneCb = null; res(); } }, ms);
+    });
+    // 方案一：整段流式（fish stream:true 边合成边下发，本地代理转发给播放器）
     try {
+      abortNativeSpeech();
+      let stop = false;
+      currentNativeAbort = () => { stop = true; try { plugin.stop(); } catch (e) {} };
+      const r = await plugin.stream(opts(fullText));
+      const playP = plugin.play({ url: r.url });
+      const timeoutP = new Promise((_, rej) => setTimeout(() => rej(new Error("播放缓冲超时")), 25000));
+      await Promise.race([playP, timeoutP]);
+      const d = await doneWait(60000);
+      if (stop) return;
+      if (d && d.error) throw new Error(d.error);
+      currentNativeAbort = null;
+      if (onEnd) onEnd();
+      return;
+    } catch (e1) {
+      // 流式不可用：清场后降级
+      try { plugin.stop(); } catch (e) {}
+    }
+    // 方案二（兜底）：分句流水线——边播这句，边预合成下一句
+    try {
+      // 过滤纯标点/无实义句子（如「……」），Fish 对退化输入会返回极小的坏音频
+      const segs = splitSegments(spoken)
+        .filter(s => /[\u4e00-\u9fa5a-zA-Z0-9]/.test(s))
+        .map(s => tag ? "[" + tag + "] " + s : s);
+      if (!segs.length) { if (onEnd) onEnd(); return; }
+      abortNativeSpeech();
+      let stop = false;
+      currentNativeAbort = () => { stop = true; try { plugin.stop(); } catch (e) {} };
       let next = 0;
       let pending = null;    // {seg, p} 下一句的合成任务（同一时刻只发 1 个请求，避免免费接口并发限流）
       const kick = () => {
@@ -1163,10 +1192,6 @@ async function speakFish(text, emo, onEnd) {
           pending = { seg, p: plugin.speak(opts(seg)).then(r => ({ path: r.path })).catch(e => ({ err: e })) };
         }
       };
-      const doneWait = () => new Promise(res => {
-        fishDoneCb = res;
-        setTimeout(() => { if (fishDoneCb === res) { fishDoneCb = null; res(); } }, 20000); // 超时兜底，避免事件丢失永久挂起
-      });
       let played = 0, errStreak = 0;
       while (!stop && (next < segs.length || pending)) {
         kick();
@@ -1174,7 +1199,6 @@ async function speakFish(text, emo, onEnd) {
         let r = await pending.p;
         if (stop) return;
         if (r.err) {
-          // 失败自动重试一次（服务器偶发截断）
           await new Promise(res => setTimeout(res, 600));
           if (stop) return;
           r = await plugin.speak(opts(pending.seg)).then(x => ({ path: x.path })).catch(e => ({ err: e }));
@@ -1192,24 +1216,22 @@ async function speakFish(text, emo, onEnd) {
             if (onEnd) onEnd();
             return;
           }
-          continue;   // 单句失败：跳过这句，继续播后面的
+          continue;
         }
         errStreak = 0;
-        kick();          // 播这句的同时，预合成下一句（同一时刻仍只有 1 个网络请求）
+        kick();
         await plugin.play({ path: r.path });
-        await doneWait();
+        await doneWait(20000);
         played++;
       }
       if (stop) return;
       if (onEnd) onEnd();
     } catch (e) {
-      stop = true;
-      currentNativeAbort = null;
       try { plugin.stop(); } catch (err) {}
       showError("语音合成失败", (e && e.message) || String(e));
       if (onEnd) onEnd();
     }
-    if (stop) currentNativeAbort = null;
+    currentNativeAbort = null;
     return;
   }
   // 网页通道（浏览器版）：整段一次合成
