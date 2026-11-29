@@ -27,6 +27,9 @@ function applyScene() {
 function applyCfg() {
   $("char-name").textContent = "✦ " + cfg.name;
   applyScene();
+  // Galgame 对话框折叠态
+  $("dialog-box").classList.toggle("mini", !!cfg.dialogMini);
+  $("btn-dialog-mini").textContent = cfg.dialogMini ? "▢" : "—";
   $("affinity-val").textContent = affinity;
   $("btn-tts-toggle").textContent = cfg.ttsOn ? "语音: 开" : "语音: 关";
   // 表单回填

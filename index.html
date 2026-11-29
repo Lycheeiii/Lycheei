@@ -32,9 +32,12 @@
     <div id="sprite-hint" style="display:none">自定义立绘：透明背景 PNG 效果最佳</div>
   </div>
 
-  <!-- 对话框 -->
+  <!-- 对话框（Galgame 式：底部全宽窗口 + 悬浮名牌 + 可折叠） -->
   <div id="dialog-box">
-    <div><span id="char-name">✦</span><span id="emo-badge" data-emo="平静">平静</span></div>
+    <div id="dlg-top">
+      <div id="dlg-nameplate"><span id="char-name">✦</span><span id="emo-badge" data-emo="平静">平静</span></div>
+      <button id="btn-dialog-mini" title="收起 / 展开对话框">—</button>
+    </div>
     <div id="dialog-text">点击「设置」填入 API Key，然后开始对话吧！<span class="cursor">▌</span></div>
     <div id="input-row">
       <img id="user-avatar" alt="主角立绘" style="display:none">

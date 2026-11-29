@@ -696,6 +696,12 @@ function clearAll() {
 }
 $("btn-clear").onclick = clearAll;
 $("btn-clear-chat").onclick = clearAll;
+// Galgame 对话框折叠 / 展开
+$("btn-dialog-mini").onclick = () => {
+  cfg.dialogMini = !cfg.dialogMini;
+  saveStore(); applyCfg();
+  toast(cfg.dialogMini ? "对话框已收起" : "对话框已展开");
+};
 
 // ============ 形象工作台 ============
 const BUILTIN_SCENES = [
