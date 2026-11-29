@@ -1,9 +1,14 @@
 // ============ 常量与配置（版本/更新日志/预设/情绪） ============
-const APP_VERSION = "1.15.0";
+const APP_VERSION = "1.16.0";
 const BUILD_DATE = "2026-11-29";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 
 const CHANGELOG = [
+  { ver: "1.16.0", date: "2026-11-29", items: [
+    "检查更新改为弹窗展示：发现新版本时弹出更新卡片，含版本号与完整更新说明",
+    "新增「立即更新」按钮：APK 内直接跳系统浏览器下载安装包（WebView 内无法下载 APK）",
+    "新增「发布页」按钮跳转 GitHub Releases；网络不通时错误提示更明确"
+  ]},
   { ver: "1.15.0", date: "2026-11-29", items: [
     "对话框重做成经典 Galgame 样式：底部全宽半透明窗口，角色名牌悬浮在窗口上沿",
     "对话框可一键收起：右下角圆形按钮，收起后立绘完整露出，展开状态自动记忆",

@@ -42,14 +42,39 @@ async function checkUpdate() {
       apkUrl = data.url || "";
     }
     if (compareVer(latest, APP_VERSION) > 0) {
-      toast(`发现新版本 v${latest}！${(notes || "").replace(/\r?\n/g, " ").slice(0, 80)}`);
-      if (apkUrl) { toast("新版下载: " + apkUrl); }
+      showUpdateModal(latest, notes, apkUrl);
     } else {
       toast(`已是最新版本 v${APP_VERSION}`);
     }
   } catch (e) {
     toast("检查更新失败: " + (e instanceof TypeError ? "网络不可达（GitHub API 需可访问）" : e.message));
   }
+}
+// 用系统浏览器打开外部链接：APK 走原生插件（WebView 内无法下载 APK），网页版开新标签
+function openExternal(url) {
+  if (!url) return;
+  try {
+    const plugin = (typeof IS_NATIVE !== "undefined" && IS_NATIVE && window.Capacitor && window.Capacitor.Plugins.FishTTS) ? window.Capacitor.Plugins.FishTTS : null;
+    if (plugin && plugin.openUrl) {
+      plugin.openUrl({ url }).catch(() => window.open(url, "_blank"));
+    } else {
+      window.open(url, "_blank");
+    }
+  } catch (e) { window.open(url, "_blank"); }
+}
+function showUpdateModal(ver, notes, apkUrl) {
+  $("um-version").textContent = "v" + ver;
+  $("um-notes").textContent = notes || "（无更新说明）";
+  const btnInstall = $("um-install");
+  btnInstall.style.display = apkUrl ? "" : "none";
+  btnInstall.onclick = () => { openExternal(apkUrl); $("update-modal").classList.remove("show"); };
+  $("um-release").onclick = () => {
+    const repo = cfg.repo || DEFAULT_REPO;
+    openExternal(repo ? `https://github.com/${repo}/releases/latest` : apkUrl);
+    $("update-modal").classList.remove("show");
+  };
+  $("um-close").onclick = () => $("update-modal").classList.remove("show");
+  $("update-modal").classList.add("show");
 }
 function renderChangelog() {
   $("cl-current").textContent = `当前版本 v${APP_VERSION} · 构建日期 ${BUILD_DATE}`;

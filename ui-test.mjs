@@ -38,6 +38,24 @@ await new Promise(r => setTimeout(r, 400));
 checks.push(["对话框展开", !(await page.$eval("#dialog-box", el => el.classList.contains("mini")))]);
 checks.push(["收起状态记忆", await page.evaluate(() => JSON.parse(localStorage.getItem("shinsekai_lite_cfg")).dialogMini === false)]);
 
+// 检查更新弹窗（mock GitHub API 返回新版本）
+await page.evaluate(() => {
+  window.fetch = async (url) => {
+    if (String(url).includes("api.github.com")) {
+      return new Response(JSON.stringify({ tag_name: "v9.9.9", body: "测试更新说明", assets: [{ name: "lycheei.apk", browser_download_url: "https://example.com/lycheei.apk" }] }), { headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("{}", { headers: { "Content-Type": "application/json" } });
+  };
+});
+await page.evaluate(() => document.getElementById("btn-check-update").click());
+await new Promise(r => setTimeout(r, 600));
+checks.push(["更新弹窗弹出", await page.$eval("#update-modal", el => el.classList.contains("show"))]);
+checks.push(["弹窗显示新版本号", (await page.$eval("#um-version", el => el.textContent)) === "v9.9.9"]);
+checks.push(["弹窗含更新说明", (await page.$eval("#um-notes", el => el.textContent)).includes("测试更新说明")]);
+await page.evaluate(() => document.getElementById("um-close").click());
+await new Promise(r => setTimeout(r, 200));
+checks.push(["弹窗可关闭", !(await page.$eval("#update-modal", el => el.classList.contains("show")))]);
+
 // 打开设置
 await page.evaluate(() => document.getElementById("btn-settings").click());
 await new Promise(r => setTimeout(r, 400));

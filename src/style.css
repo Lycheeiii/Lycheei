@@ -438,3 +438,27 @@
   .voice-card .v-title { font-weight: bold; font-size: .95rem; }
   .voice-card .v-meta { font-size: .78rem; color: #a898c0; margin-top: 3px; }
   .voice-card .v-actions { display: flex; gap: 6px; }
+
+  /* 更新弹窗 */
+  #update-modal {
+    position: fixed; inset: 0;
+    background: rgba(10,8,18,.85);
+    z-index: 60;
+    display: none;
+    align-items: center; justify-content: center;
+    padding: 24px;
+    backdrop-filter: blur(6px);
+  }
+  #update-modal.show { display: flex; }
+  #um-card {
+    width: min(480px, 100%);
+    max-height: 80vh; overflow-y: auto;
+    background: var(--panel);
+    border: 2px solid var(--primary);
+    border-radius: 14px;
+    padding: 22px;
+    box-shadow: 0 8px 40px rgba(0,0,0,.55);
+  }
+  #um-title { color: var(--primary); margin-bottom: 12px; }
+  #um-version { color: var(--accent); }
+  #um-notes { white-space: pre-wrap; font-size: .92rem; line-height: 1.8; color: var(--text); font-family: inherit; background: none; border: none; }
