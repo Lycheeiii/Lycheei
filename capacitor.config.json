@@ -1,7 +1,7 @@
 {
   "appId": "com.lcz.shinsekailite",
-  "appName": "新世界Lite",
-  "webDir": "www",
+  "appName": "Lycheei chat",
+  "webDir": "dist",
   "plugins": {
     "CapacitorHttp": {
       "enabled": true

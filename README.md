@@ -1,48 +1,19 @@
 # Lycheei chat
 
-单文件 Galgame 风格 AI 对话应用。浏览器打开 `index.html` 即可使用，也可下载 Release 中的 APK 安装到安卓手机。
+Galgame 风格 AI 对话应用（Vite 多文件工程）。
+
+- 网页版：`pnpm install && pnpm build --mode single`，产物 `dist-single/lycheei.html` 单文件可直接打开
+- APK：`pnpm build` 后用 Capacitor 打包（webDir: dist），Release 里有现成 APK
+- 源码结构：`src/config.js`（常量/预设/更新日志）、`src/assets.js`（内置图片）、`src/store.js`（状态与持久化）、`src/stage.js`（舞台表现）、`src/tts.js`（语音）、`src/story.js`（故事剧场）、`src/main.js`（入口与交互绑定）
+- 旧版单文件源码在 `legacy/`
 
 ## 功能
 
 - 接入任意 OpenAI 兼容 API（DeepSeek / Gemini / OpenAI 等），填 Key 即用
-- Galgame 演出：立绘表情联动、打字机台词、内置 4 套背景场景
-- 形象工作台：立绘上传（按文件名绑定表情）+ 背景图上传与切换，集中在一个中央面板
-- 故事剧场：把对话存为故事，用角色的语音和当时的场景背景从头回放
-- 语音：Fish Audio 云端 TTS（S2.1 Pro Free）或浏览器内置 TTS，内置音色库试听选用
-- 好感度系统、3 个角色预设、夜间/日间模式、字号与打字机效果调节
-- 检查版本更新：自动读取本仓库最新 Release
+- 多角色系统：多个角色各自的人设/音色/立绘，AI 可让配角插话并分声朗读
+- Galgame 演出：立绘表情、情绪徽标、打字机台词、内置 4 套背景 + 3 张内置风景
+- 形象工作台：立绘上传自动去白底、表情绑定、背景上传，多角色分开编辑
+- 故事剧场：打帧标记、有声小说式播放器（逐句高亮、点击任意行跳转进度）、整段语音下载
+- 语音：Fish Audio S2.1 Pro Free 原生流式合成（分句流水线兜底）、上下文情绪、旁白音色
+- 好感度系统、夜间/日间模式、字号调节、检查更新（读取本仓库最新 Release）
 - 所有数据本地存储，不上传任何服务器
-
-## 使用
-
-1. 打开应用，进入设置，填写 API 地址、Key、模型名
-2. 语音建议使用 Fish Audio：在 fish.audio 创建 API Key，粘贴后通过音色库选音色
-3. 开始对话；聊过的内容可在「讲故事」面板保存为故事并语音回放
-
-## APK 构建
-
-```bash
-npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-npx cap init "Lycheei chat" "com.lcz.shinsekailite" --web-dir www
-# 将 index.html 放入 www/
-npx cap add android && npx cap sync android
-cd android && ./gradlew assembleDebug
-```
-
-注意：`MainActivity.java` 中已调用 `setMediaPlaybackRequiresUserGesture(false)`，否则安卓 WebView 会拦截 TTS 自动播放。
-
-## 检查更新机制
-
-应用内「设置 - 检查版本更新」请求 `api.github.com/repos/Lycheeiii/Lycheei/releases/latest`，与内置版本号比较后提示下载。发新版流程：改 `APP_VERSION` 与更新日志 - 提交推送 - 打 tag 并上传 APK 资产。
-
-## 更新日志
-
-- v1.5.0 形象工作台（立绘+背景中央面板）、自定义背景上传、故事剧场语音回放、底部操作栏、界面去 emoji
-- v1.4.3 修复安卓 TTS 自动播放被拦截导致静音；新增测试语音与播放兜底按钮
-- v1.4.2 更换启动图标，网页版新增 favicon
-- v1.4.1 应用更名 Lycheei chat，更换透明底启动图标
-- v1.4.0 夜间/日间模式、字号调节、检查更新、内置更新日志
-- v1.3.0 接入 Fish Audio 云端语音与音色库
-- v1.2.0 自定义立绘导入
-- v1.1.0 好感度系统、角色预设、背景场景、历史面板
-- v1.0.0 首发
