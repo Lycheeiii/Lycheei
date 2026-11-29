@@ -6,6 +6,7 @@ import { cfg, history, affinity, activeChar, syncActiveToCfg, pushActiveFromCfg,
 import { IS_NATIVE } from "./tts.js";
 
 let typing = false, typeTimer = null, fullText = "";
+let streaming = false; // 流式接收中（点击跳字不可打断）
 
 function applyScene() {
   const st = $("stage");
@@ -140,11 +141,35 @@ function typeText(text, cb) {
   }, 40);
 }
 $("stage").addEventListener("click", e => {
-  if (typing && !e.target.closest("button, textarea, input")) {
+  if (typing && !streaming && !e.target.closest("button, textarea, input")) {
     clearInterval(typeTimer); typing = false;
     $("dialog-text").innerHTML = ""; $("dialog-text").appendChild(document.createTextNode(fullText));
   }
 });
+
+// ============ 流式接收渲染（LLM 边生成边显示） ============
+function streamStart() {
+  clearInterval(typeTimer);
+  typing = true; streaming = true;
+  fullText = "";
+  const el = $("dialog-text");
+  el.innerHTML = '<span class="cursor">▌</span>';
+}
+function streamAppend(text) {
+  if (!text) return;
+  fullText += text;
+  const cur = $("dialog-text").querySelector(".cursor");
+  if (cur) cur.insertAdjacentText("beforebegin", text);
+  else $("dialog-text").appendChild(document.createTextNode(text));
+}
+function streamEnd() {
+  streaming = false;
+  typing = false;
+  clearInterval(typeTimer);
+  const el = $("dialog-text");
+  el.innerHTML = "";
+  el.appendChild(document.createTextNode(fullText));
+}
 
 function showSessionLast() {
   if (history.length) {
@@ -160,4 +185,4 @@ function showSessionLast() {
   }
 }
 
-export { applyScene, applyCfg, toggleTtsUI, applySprite, setEmotion, renderCharChips, typeText, showSessionLast, typing };
+export { applyScene, applyCfg, toggleTtsUI, applySprite, setEmotion, renderCharChips, typeText, showSessionLast, typing, streamStart, streamAppend, streamEnd };

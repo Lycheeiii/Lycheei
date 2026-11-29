@@ -1,7 +1,7 @@
 import { APP_VERSION, BUILD_DATE, DEFAULT_REPO, CHANGELOG, PRESETS, EMOTIONS } from "./config.js";
 import { $, toast, showError } from "./utils.js";
 import { cfg, history, sessions, curSid, stories, saveStore, loadStore, ctxEmotion, applySessionState, startBlankSession, appendSession, pickLastSession, addAffinity, resetHistory, resetAffinity } from "./store.js";
-import { applyScene, applyCfg, applySprite, setEmotion, toggleTtsUI, typeText, showSessionLast, typing } from "./stage.js";
+import { applyScene, applyCfg, applySprite, setEmotion, toggleTtsUI, typeText, showSessionLast, typing, streamStart, streamAppend, streamEnd } from "./stage.js";
 import { speak, speakFish, stopFishAudio, IS_NATIVE, playFishBlob, replayFish } from "./tts.js";
 import { BUILTIN_BGS, DEFAULT_SPRITES, getSpriteSrc } from "./assets.js";
 import { renderStories, consumePendingFrame } from "./story.js";
@@ -358,8 +358,8 @@ $("vp-query").addEventListener("keydown", e => { if (e.key === "Enter") vpLoad(t
 $("vp-more").onclick = () => vpLoad(false);
 
 
-// ============ LLM 调用 ============
-async function callLLM(userMsg) {
+// ============ LLM 调用（SSE 流式，非流式接口自动降级） ============
+function buildMessages(userMsg) {
   const others = cfg.characters.filter(c => c.id !== cfg.activeCharId && (c.name || "").trim() && (c.persona || "").trim());
   const sys = `你是「${cfg.name}」，一款 Galgame 角色扮演游戏中的角色，正在和「${cfg.username}」对话。
 
@@ -381,18 +381,77 @@ ${others[0].name}：（台词）
   const msgs = [{ role: "system", content: sys }];
   history.forEach(h => msgs.push({ role: h.role === "user" ? "user" : "assistant", content: h.content }));
   msgs.push({ role: "user", content: userMsg });
+  return msgs;
+}
 
+async function streamLLM(userMsg, onDelta) {
   const res = await fetch(cfg.url.replace(/\/+$/, "") + "/chat/completions", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + cfg.key },
-    body: JSON.stringify({ model: cfg.model, messages: msgs, temperature: 0.9, max_tokens: 400 })
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + cfg.key, "Accept": "text/event-stream" },
+    body: JSON.stringify({ model: cfg.model, messages: buildMessages(userMsg), temperature: 0.9, max_tokens: 400, stream: true })
   });
   if (!res.ok) {
     const t = await res.text();
     throw new Error(`API 错误 ${res.status}: ${t.slice(0, 200)}`);
   }
-  const data = await res.json();
-  return data.choices[0].message.content.trim();
+  // 接口不支持流式时降级为普通 JSON 读取
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("application/json")) {
+    const data = await res.json();
+    const content = (data.choices?.[0]?.message?.content || "").trim();
+    if (content) onDelta(content);
+    return content;
+  }
+
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "", raw = "";
+  const handleSSE = line => {
+    const t = line.trim();
+    if (!t.startsWith("data:")) return;
+    const payload = t.slice(5).trim();
+    if (!payload || payload === "[DONE]") return;
+    try {
+      const j = JSON.parse(payload);
+      const piece = j.choices?.[0]?.delta?.content || "";
+      if (piece) { raw += piece; onDelta(raw); }
+    } catch (e) { /* 忽略无法解析的心跳行 */ }
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split("\n");
+    buf = lines.pop();
+    lines.forEach(handleSSE);
+  }
+  if (buf.trim()) handleSSE(buf);
+  // 流结束但一条都没解析出来：尝试按整体 JSON 兜底
+  if (!raw) {
+    try {
+      const data = JSON.parse(dec.decode());
+      const content = (data.choices?.[0]?.message?.content || "").trim();
+      if (content) { raw = content; onDelta(content); }
+    } catch (e) { /* 保持空 */ }
+  }
+  return raw;
+}
+
+// 从回复开头提取情绪标签；标签被流拆在多个 chunk 时靠累积文本解析
+// 返回 null 表示还无法判断（可能正处于标签中间），调用方应继续等待
+function tryExtractEmo(raw) {
+  const head = raw.replace(/^\s*/, "");
+  const m = head.match(/^[【\[]/);
+  if (!m) return { emo: "平静", line: raw };
+  const close = head.search(/[】\]]/);
+  if (close === -1) {
+    // 还没收尾：超过标签可能长度就当没有标签
+    if (head.length > 8) return { emo: "平静", line: raw };
+    return null;
+  }
+  const tag = head.slice(1, close);
+  if (EMOTIONS.includes(tag)) return { emo: tag, line: head.slice(close + 1).trimStart() };
+  return { emo: "平静", line: raw };
 }
 
 // ============ 发送流程 ============
@@ -416,24 +475,38 @@ async function send() {
   typeText(text);
   $("btn-send").disabled = true;
 
+  let fin = null; // 最终 {emo, line}
   try {
-    const raw = await callLLM(text);
-    // 解析情绪标签
-    let emo = "平静", line = raw;
-    const m = raw.match(/^\s*[【\[]([^】\]]{1,4})[】\]]\s*/);
-    if (m && EMOTIONS.includes(m[1])) { emo = m[1]; line = raw.slice(m[0].length).trim(); }
-    setEmotion(emo);
+    streamStart();
+    let emo = "平静", emoSet = false, shown = 0;
+    const raw = await streamLLM(text, acc => {
+      const r = tryExtractEmo(acc);
+      if (!r) return; // 情绪标签还没收完，先不显示
+      if (!emoSet) {
+        emo = r.emo; emoSet = true;
+        setEmotion(emo);
+        $("char-name").textContent = "✦ " + cfg.name;
+      }
+      const line = r.line;
+      if (line.length > shown) { streamAppend(line.slice(shown)); shown = line.length; }
+    });
+    fin = tryExtractEmo(raw) || { emo: "平静", line: raw.trim() };
+    fin.line = fin.line.trim();
+    if (!fin.line) throw new Error("回复为空");
+    if (!emoSet) { setEmotion(fin.emo); $("char-name").textContent = "✦ " + cfg.name; }
+    streamEnd();
+
     // 好感度：情绪影响
-    const delta = { "开心": 2, "害羞": 3, "生气": -1, "伤心": 0, "惊讶": 1, "平静": 1 }[emo] ?? 1;
+    const delta = { "开心": 2, "害羞": 3, "生气": -1, "伤心": 0, "惊讶": 1, "平静": 1 }[fin.emo] ?? 1;
     $("affinity-val").textContent = addAffinity(delta);
 
-    history.push({ role: "assistant", content: line, emo });
+    history.push({ role: "assistant", content: fin.line, emo: fin.emo });
     saveStore();
-    $("char-name").textContent = "✦ " + cfg.name;
     // 语音情绪结合上下文：当次为平静时，沿用最近对话的主导情绪
-    const effEmo = (emo !== "平静") ? emo : (ctxEmotion() || "平静");
-    typeText(line, () => speak(line, effEmo));
+    const effEmo = (fin.emo !== "平静") ? fin.emo : (ctxEmotion() || "平静");
+    speak(fin.line, effEmo);
   } catch (err) {
+    streamEnd();
     $("char-name").textContent = "✦ 系统";
     typeText("" + err.message);
   } finally {

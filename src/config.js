@@ -1,9 +1,14 @@
 // ============ 常量与配置（版本/更新日志/预设/情绪） ============
-const APP_VERSION = "1.13.0";
+const APP_VERSION = "1.14.0";
 const BUILD_DATE = "2026-11-29";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 
 const CHANGELOG = [
+  { ver: "1.14.0", date: "2026-11-29", items: [
+    "LLM 流式输出：AI 回复边生成边显示，出字等待从「整段生成完」缩短到「首个字生成完」",
+    "情绪标签流式解析：即使标签被网络分包拆开也能正确识别，立绘表情随首个字切换",
+    "接口不支持流式时自动降级为普通请求，兼容旧服务；语音仍等完整回复后连贯合成，不受影响"
+  ]},
   { ver: "1.13.0", date: "2026-11-29", items: [
     "工程化重构：迁移到 Vite 多文件构建（config/store/stage/tts/story/main 模块化）",
     "内置图片改为真实文件：代码体积大幅缩小，图片可被 WebView 独立缓存",
