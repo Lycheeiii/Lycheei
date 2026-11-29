@@ -56,6 +56,41 @@ await page.evaluate(() => document.getElementById("um-close").click());
 await new Promise(r => setTimeout(r, 200));
 checks.push(["弹窗可关闭", !(await page.$eval("#update-modal", el => el.classList.contains("show")))]);
 
+// 工作台切换角色（回归：曾因缺 import 报 ReferenceError）
+await page.evaluate(() => {
+  const c = JSON.parse(localStorage.getItem("shinsekai_lite_cfg"));
+  c.characters.push({ id: 2, name: "雪音", persona: "B人设", spriteStyle: "chibi" });
+  localStorage.setItem("shinsekai_lite_cfg", JSON.stringify(c));
+  location.reload();
+});
+await new Promise(r => setTimeout(r, 1500));
+await page.evaluate(() => document.getElementById("btn-workbench").click());
+await new Promise(r => setTimeout(r, 400));
+await page.evaluate(() => {
+  const chips = [...document.querySelectorAll("#wb-char-chips .chip")];
+  chips.find(c => c.textContent === "雪音").click();
+});
+await new Promise(r => setTimeout(r, 500));
+checks.push(["工作台切换角色", await page.evaluate(() => JSON.parse(localStorage.getItem("shinsekai_lite_cfg")).activeCharId) === 2]);
+checks.push(["工作台切换后名牌更新", (await page.$eval("#char-name", el => el.textContent)).includes("雪音")]);
+await page.evaluate(() => document.getElementById("wb-close").click());
+
+// 多任务切换恢复角色（回归：会话需记住 charId）
+await page.evaluate(() => document.getElementById("btn-sessions").click());
+await new Promise(r => setTimeout(r, 400));
+await page.evaluate(() => document.getElementById("sb-new").click());
+await new Promise(r => setTimeout(r, 400));
+await page.evaluate(() => { document.getElementById("btn-sessions").click(); });
+await new Promise(r => setTimeout(r, 400));
+// 此时处于新会话（雪音），切回含旧对话的会话应恢复角色
+await page.evaluate(() => {
+  const items = [...document.querySelectorAll("#sb-list > div")];
+  items.find(i => i.textContent.includes("测试对话") || i.textContent.includes("主对话"))?.click();
+});
+await new Promise(r => setTimeout(r, 500));
+checks.push(["多任务列表显示角色名", (await page.$$eval("#sb-list .s-meta", els => els.some(e => e.textContent.includes("雪音"))))]);
+await page.evaluate(() => { document.getElementById("sb-close").click(); });
+
 // 打开设置
 await page.evaluate(() => document.getElementById("btn-settings").click());
 await new Promise(r => setTimeout(r, 400));

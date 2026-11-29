@@ -1,7 +1,7 @@
 // ============ 故事剧场（打帧 / 有声小说播放器 / 整段语音下载） ============
 import { BUILTIN_BGS, getSpriteSrc } from "./assets.js";
 import { $, toast, showError } from "./utils.js";
-import { cfg, history, stories, saveStore, ctxEmotion } from "./store.js";
+import { cfg, history, stories, saveStore, ctxEmotion, activeChar } from "./store.js";
 import { speakFish, FISH_TAGS, IS_NATIVE, stopFishAudio, stripNarration, splitSegments, parseSpeakers } from "./tts.js";
 import { applyScene, applySprite, setEmotion, typeText, showSessionLast } from "./stage.js";
 

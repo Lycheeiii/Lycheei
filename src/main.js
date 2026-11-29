@@ -1,6 +1,6 @@
 import { APP_VERSION, BUILD_DATE, DEFAULT_REPO, CHANGELOG, PRESETS, EMOTIONS } from "./config.js";
 import { $, toast, showError } from "./utils.js";
-import { cfg, history, sessions, curSid, stories, saveStore, loadStore, ctxEmotion, applySessionState, startBlankSession, appendSession, pickLastSession, addAffinity, resetHistory, resetAffinity } from "./store.js";
+import { cfg, history, sessions, curSid, stories, saveStore, loadStore, ctxEmotion, applySessionState, startBlankSession, appendSession, pickLastSession, addAffinity, resetHistory, resetAffinity, activeChar, syncActiveToCfg, pushActiveFromCfg } from "./store.js";
 import { applyScene, applyCfg, applySprite, setEmotion, toggleTtsUI, typeText, showSessionLast, typing, streamStart, streamAppend, streamEnd } from "./stage.js";
 import { speak, speakFish, stopFishAudio, IS_NATIVE, playFishBlob, replayFish } from "./tts.js";
 import { BUILTIN_BGS, DEFAULT_SPRITES, getSpriteSrc } from "./assets.js";
@@ -573,7 +573,8 @@ function renderSessions() {
     title.className = "s-title"; title.textContent = s.title || "未命名对话";
     const meta = document.createElement("div");
     meta.className = "s-meta";
-    meta.textContent = (s.date || "") + " · " + ((s.msgs || []).length) + " 条";
+    const sChar = s.charId && cfg.characters.find(c => c.id === s.charId);
+    meta.textContent = (sChar ? "[" + (sChar.name || "角色") + "] " : "") + (s.date || "") + " · " + ((s.msgs || []).length) + " 条";
     const del = document.createElement("button");
     del.className = "s-del"; del.textContent = "✕";
     del.onclick = ev => { ev.stopPropagation(); deleteSession(s.id); };

@@ -79,7 +79,7 @@ function saveStore() {
   try {
     pushActiveFromCfg();
     const cur = sessions.find(x => x.id === curSid);
-    if (cur) { cur.msgs = history.slice(-60); cur.affinity = affinity; }
+    if (cur) { cur.msgs = history.slice(-60); cur.affinity = affinity; cur.charId = cfg.activeCharId; }
     localStorage.setItem("shinsekai_lite_cfg", JSON.stringify(cfg));
     localStorage.setItem("shinsekai_lite_sessions", JSON.stringify(sessions.slice(-30)));
     localStorage.setItem("shinsekai_lite_cur", String(curSid));
@@ -103,6 +103,11 @@ export function applySessionState(s) {   // 把某个会话载入为当前状态
   curSid = s.id;
   history = (s.msgs || []).slice();
   affinity = (typeof s.affinity === "number") ? s.affinity : 0;
+  // 恢复该会话对应的角色（旧会话没有 charId 则保持当前角色）
+  if (s.charId && Array.isArray(cfg.characters) && cfg.characters.find(c => c.id === s.charId)) {
+    cfg.activeCharId = s.charId;
+    syncActiveToCfg();
+  }
 }
 export function startBlankSession() { history = []; affinity = 0; }
 export function appendSession(s) { sessions.push(s); curSid = s.id; }
