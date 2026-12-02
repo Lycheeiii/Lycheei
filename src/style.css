@@ -57,17 +57,32 @@
   /* 立绘区 */
   #sprite-wrap {
     position: absolute;
-    bottom: 31%;
+    bottom: 38%;
     left: 50%;
     transform: translateX(-50%);
-    height: 62%;
+    height: 56%;
+    z-index: 1;
     transition: filter .5s, transform .3s;
     filter: drop-shadow(0 10px 30px rgba(0,0,0,.4));
   }
-  #sprite-wrap.bounce { animation: bounce .4s ease; }
-  @keyframes bounce { 0%{transform:translateX(-50%) scale(1)} 50%{transform:translateX(-50%) scale(1.02)} 100%{transform:translateX(-50%) scale(1)} }
-  #default-sprite { display: none; height: 100%; }
-  #custom-sprite { display: none; height: 100%; }
+  /* 立绘尺寸硬约束：真机 WebView 下任何 transform:scale 动画都可能被累积放大，
+     故说话反馈改为「发光」(brightness/drop-shadow)，完全不触碰几何尺寸。 */
+  #default-sprite, #custom-sprite {
+    display: none;
+    height: 100%; width: auto;
+    max-width: 100%; max-height: 100%;
+    object-fit: contain;
+    object-position: center bottom;
+    /* 禁止任何缩放变换叠加，防止真机越说越大 */
+    transform: none !important;
+  }
+  #sprite-wrap.bounce #default-sprite,
+  #sprite-wrap.bounce #custom-sprite { animation: spriteGlow .45s ease; }
+  @keyframes spriteGlow {
+    0%   { filter: none; }
+    45%  { filter: brightness(1.16) drop-shadow(0 0 16px rgba(255,220,240,.7)); }
+    100% { filter: none; }
+  }
   #sprite-hint {
     position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
     font-size: .78rem; color: rgba(255,255,255,.55); white-space: nowrap;
@@ -79,6 +94,7 @@
     bottom: 0;
     left: 0;
     width: 100%;
+    z-index: 10;
     background: linear-gradient(180deg, rgba(14,11,24,.84), rgba(30,20,48,.94));
     border: 2px solid var(--primary);
     border-bottom: none;
@@ -412,6 +428,28 @@
   #err-card h3 { color: #ff8a94; font-size: 1.05rem; margin-bottom: 10px; }
   #err-detail { font-family: monospace; font-size: .8rem; line-height: 1.6; background: rgba(255,255,255,.06); border-radius: 8px; padding: 12px; white-space: pre-wrap; word-break: break-all; color: #e8d8e8; max-height: 40vh; overflow-y: auto; }
 
+  /* 通用确认弹窗 */
+  #confirm-modal { position: absolute; inset: 0; background: rgba(10,8,18,.72); z-index: 90; display: none; align-items: center; justify-content: center; padding: 16px; backdrop-filter: blur(6px); }
+  #confirm-modal.show { display: flex; }
+  #confirm-card { width: min(420px, 92vw); background: var(--panel); border: 2px solid var(--primary); border-radius: 14px; padding: 22px; box-shadow: 0 10px 50px rgba(0,0,0,.6); }
+  #confirm-card h3 { color: var(--primary); font-size: 1.1rem; margin-bottom: 12px; }
+  #confirm-card p { color: var(--text); font-size: .92rem; line-height: 1.6; margin: 0; }
+  #confirm-card .btn { min-height: 44px; }
+
+  /* Live2D 下载站 + 打包教程弹窗 */
+  #l2d-help-modal { position: fixed; inset: 0; background: rgba(10,8,18,.86); z-index: 95; display: none; align-items: center; justify-content: center; padding: 16px; backdrop-filter: blur(6px); }
+  #l2d-help-modal.show { display: flex; }
+  #l2d-help-card { width: min(560px, 94vw); max-height: 86vh; overflow-y: auto; background: var(--panel); border: 2px solid var(--primary); border-radius: 14px; padding: 20px; box-shadow: 0 10px 50px rgba(0,0,0,.6); }
+  #l2d-help-card h3 { color: var(--primary); font-size: 1.05rem; margin-bottom: 10px; }
+  .l2d-help-sub { color: var(--accent); font-size: .88rem; font-weight: bold; margin: 14px 0 8px; }
+  #l2d-help-sites { display: flex; flex-direction: column; gap: 8px; }
+  .l2d-site { display: block; width: 100%; text-align: left; background: rgba(255,255,255,.06); border: 1px solid rgba(232,164,200,.3); border-radius: 10px; padding: 10px 12px; color: var(--text); cursor: pointer; }
+  .l2d-site:hover { background: rgba(232,164,200,.14); }
+  .l2d-site-name { display: block; font-weight: bold; font-size: .92rem; }
+  .l2d-site-desc { display: block; font-size: .76rem; color: #a898c0; margin-top: 3px; line-height: 1.5; }
+  #l2d-help-tree { font-family: monospace; font-size: .74rem; line-height: 1.7; white-space: pre-wrap; word-break: break-word; background: rgba(255,255,255,.06); border-radius: 8px; padding: 12px; color: #e8d8e8; margin: 0; }
+  #l2d-help-close { min-height: 44px; }
+
   /* 音色选择器 */
   #voice-picker {
     position: absolute; inset: 0;
@@ -462,3 +500,48 @@
   #um-title { color: var(--primary); margin-bottom: 12px; }
   #um-version { color: var(--accent); }
   #um-notes { white-space: pre-wrap; font-size: .92rem; line-height: 1.8; color: var(--text); font-family: inherit; background: none; border: none; }
+
+  /* Live2D（测试版） */
+  #live2d-wrap {
+    position: absolute;
+    bottom: 38%;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(100%, 620px);
+    height: 56%;
+    display: none;
+    z-index: 2;
+  }
+  #live2d-wrap canvas { display: block; width: 100%; height: 100%; }
+  .l2d-row {
+    display: flex; align-items: center; gap: 8px; margin: 6px 0;
+    font-size: .9rem;
+  }
+  .l2d-row > span { width: 40px; flex: none; color: var(--text); }
+  .l2d-row select {
+    flex: 1; min-width: 0; padding: 7px 8px; border-radius: 8px;
+    background: rgba(142,197,232,.1); border: 1px solid rgba(142,197,232,.35); color: var(--text);
+  }
+  .l2d-row .btn { flex: none; }
+
+  /* 工作台 Live2D 多模型卡片（测试版） */
+  .l2d-add-row { display: flex; gap: 8px; margin: 6px 0; }
+  .l2d-add-row input[type="text"] { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; background: rgba(142,197,232,.1); border: 1px solid rgba(142,197,232,.35); color: var(--text); }
+  .l2d-add-row input[type="file"] { max-width: 160px; font-size: .8rem; }
+  #wb-l2d-zip { max-width: 100%; font-size: .85rem; }
+  #wb-l2d-list { display: flex; flex-direction: column; gap: 8px; }
+  .l2d-model-card { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: rgba(142,197,232,.07); border: 1px solid rgba(142,197,232,.25); flex-wrap: wrap; }
+  .l2d-model-card.active { border-color: var(--primary); background: rgba(232,164,200,.1); }
+  .l2d-model-pv, .l2d-model-ph { width: 52px; height: 52px; border-radius: 8px; object-fit: cover; flex: none; background: rgba(255,255,255,.06); }
+  .l2d-model-ph { display: flex; align-items: center; justify-content: center; font-size: 1.4rem; color: var(--primary); }
+  .l2d-model-info { flex: 1; min-width: 90px; }
+  .l2d-model-name { font-weight: bold; font-size: .95rem; color: var(--text); }
+  .l2d-model-meta { font-size: .78rem; color: #a898c0; margin-top: 2px; }
+  .l2d-model-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+  .l2d-default-tag { font-size: .78rem; color: var(--primary); border: 1px solid var(--primary); border-radius: 12px; padding: 3px 10px; }
+
+  /* 设置分区标签导航 */
+  #settings-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid rgba(142,197,232,.2); }
+  .settings-tab { cursor: pointer; font-size: .82rem; padding: 6px 10px; border-radius: 14px; color: #c9b8d8; background: rgba(142,197,232,.08); border: 1px solid rgba(142,197,232,.2); white-space: nowrap; }
+  .settings-tab.active { color: #fff; background: var(--primary); border-color: var(--primary); }
+  .settings-sec { display: block; }

@@ -18,4 +18,24 @@ $("err-copy").onclick = () => {
   } else toast("当前环境不支持复制，请手动选择文本");
 };
 
-export { $, toast, showError };
+// 通用确认弹窗：返回 Promise<boolean>，确认=true，取消/点遮罩=false
+let confirmResolve = null;
+function confirmAction(title, msg, okText) {
+  return new Promise(resolve => {
+    confirmResolve = resolve;
+    $("confirm-title").textContent = title || "确认操作";
+    $("confirm-msg").textContent = msg || "";
+    $("confirm-ok").textContent = okText || "确认";
+    $("confirm-modal").classList.add("show");
+  });
+}
+function closeConfirm(result) {
+  const r = confirmResolve; confirmResolve = null;
+  $("confirm-modal").classList.remove("show");
+  if (r) r(!!result);
+}
+$("confirm-ok").onclick = () => closeConfirm(true);
+$("confirm-cancel").onclick = () => closeConfirm(false);
+$("confirm-modal").addEventListener("click", e => { if (e.target === $("confirm-modal")) closeConfirm(false); });
+
+export { $, toast, showError, confirmAction };

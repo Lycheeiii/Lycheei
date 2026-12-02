@@ -1,10 +1,12 @@
 import { APP_VERSION, BUILD_DATE, DEFAULT_REPO, CHANGELOG, PRESETS, EMOTIONS } from "./config.js";
-import { $, toast, showError } from "./utils.js";
-import { cfg, history, sessions, curSid, stories, saveStore, loadStore, ctxEmotion, applySessionState, startBlankSession, appendSession, pickLastSession, addAffinity, resetHistory, resetAffinity, activeChar, syncActiveToCfg, pushActiveFromCfg } from "./store.js";
-import { applyScene, applyCfg, applySprite, setEmotion, toggleTtsUI, typeText, showSessionLast, typing, streamStart, streamAppend, streamEnd } from "./stage.js";
+import { $, toast, showError, confirmAction } from "./utils.js";
+import { cfg, history, sessions, curSid, stories, saveStore, loadStore, ctxEmotion, applySessionState, startBlankSession, appendSession, pickLastSession, addAffinity, resetHistory, resetAffinity, activeChar, syncActiveToCfg, pushActiveFromCfg, activeProtag, syncProtagToCfg, pushProtagFromCfg } from "./store.js";
+import { applyScene, applyCfg, applySprite, showImageSprite, setEmotion, toggleTtsUI, typeText, showSessionLast, typing, streamStart, streamAppend, streamEnd } from "./stage.js";
 import { speak, speakFish, stopFishAudio, IS_NATIVE, playFishBlob, replayFish } from "./tts.js";
+import { stopLip as stopLipExport } from "./lipsync.js";
 import { BUILTIN_BGS, DEFAULT_SPRITES, getSpriteSrc } from "./assets.js";
 import { renderStories, consumePendingFrame } from "./story.js";
+import { importModel, importFromZip, listModels, getActiveId, setActiveModel, renameModel, updatePreview, deleteModel, hasModel, getModelOptions, preview as l2dPreview, refreshFit as l2dRefreshFit } from "./live2d.js";
 
 function compareVer(a, b) {
   const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
@@ -362,6 +364,7 @@ $("cfg-usersprite").onchange = async e => {
 };
 $("btn-usersprite-clear").onclick = () => { cfg.userSprite = ""; saveStore(); applyCfg(); toast("已清除主角立绘"); };
 $("cfg-speakuser").onchange = e => { cfg.speakUser = e.target.checked; saveStore(); toast(cfg.speakUser ? "将朗读主角台词" : "不再朗读主角台词"); };
+$("cfg-lipsync").onchange = e => { cfg.lipSync = e.target.checked; window.__lipSyncOn = e.target.checked; if (!e.target.checked) stopLipExport(); saveStore(); toast(e.target.checked ? "说话口型已开启" : "说话口型已关闭"); };
 $("btn-char-delete").onclick = () => {
   if (cfg.characters.length <= 1) { toast("至少保留一个角色"); return; }
   const c = activeChar();
@@ -370,6 +373,16 @@ $("btn-char-delete").onclick = () => {
   cfg.activeCharId = cfg.characters[0].id;
   syncActiveToCfg(); saveStore(); applyCfg();
   toast("角色已删除");
+};
+$("btn-protag-delete").onclick = () => {
+  if (cfg.protagonists.length <= 1) { toast("至少保留一个主角"); return; }
+  pushProtagFromCfg();
+  const p = activeProtag();
+  if (!confirm("删除主角「" + (p.name || "未命名") + "」？其设定、立绘与音色将一并删除。")) return;
+  cfg.protagonists = cfg.protagonists.filter(x => x.id !== p.id);
+  cfg.activeProtagId = cfg.protagonists[0].id;
+  syncProtagToCfg(); saveStore(); applyCfg();
+  toast("主角已删除");
 };
 // 用户首次触摸时解锁音频通道（部分 WebView/浏览器要求手势解锁媒体播放）
 document.addEventListener("pointerdown", function unlockAudio() {
@@ -390,6 +403,15 @@ function buildMessages(userMsg) {
 
 【角色设定】
 ${cfg.persona}
+${(cfg.userPersona || "").trim() ? `
+【主角设定（与你对话的人）】
+主角名叫「${cfg.username}」。
+${cfg.userPersona.trim()}
+你在剧情中应把主角当作上述身份来对待。` : ""}
+${(cfg.backstory || "").trim() ? `
+【当前对话的背景故事 / 情景】
+${cfg.backstory.trim()}
+请在此情景下展开剧情，贴合上面的时间、地点与氛围。` : ""}
 ${others.length ? `
 【同场其他角色】
 ${others.map(c => `・${c.name}：${c.persona}`).join("\n")}
@@ -583,7 +605,17 @@ function renderSessions() {
     list.appendChild(d);
   });
 }
-function openSidebar() { renderSessions(); $("sidebar").classList.add("open"); $("sidebar-mask").classList.add("show"); }
+function openSidebar() {
+  $("sb-backstory").value = cfg.backstory || "";
+  renderSessions(); $("sidebar").classList.add("open"); $("sidebar-mask").classList.add("show");
+}
+// 当前对话背景故事：输入即保存到当前会话，并同步到 cfg（供提示词使用）
+$("sb-backstory").addEventListener("input", e => {
+  cfg.backstory = e.target.value;
+  const cur = sessions.find(x => x.id === curSid);
+  if (cur) cur.backstory = cfg.backstory;
+  saveStore();
+});
 function closeSidebar() { $("sidebar").classList.remove("open"); $("sidebar-mask").classList.remove("show"); }
 
 function switchSession(id) {
@@ -592,7 +624,8 @@ function switchSession(id) {
   const s = sessions.find(x => x.id === id);
   if (!s) return;
   applySessionState(s);
-  saveStore(); applyCfg(); closeSidebar();
+  $("sb-backstory").value = cfg.backstory || "";
+  saveStore(); applyCfg(); refreshLive2dUI(); closeSidebar();
   showSessionLast();
   toast("已切换: " + (s.title || "对话"));
 }
@@ -600,7 +633,7 @@ function newSession() {
   saveStore();
   appendSession({ id: Date.now(), title: "新对话",
     date: new Date().toLocaleString("zh-CN", { hour12: false }),
-    msgs: [], affinity: 0 });
+    msgs: [], affinity: 0, protagId: cfg.activeProtagId, backstory: "" });
   startBlankSession();
   saveStore(); applyCfg(); closeSidebar();
   setEmotion("开心");
@@ -618,7 +651,7 @@ function deleteSession(id) {
     } else {
       appendSession({ id: Date.now(), title: "新对话",
         date: new Date().toLocaleString("zh-CN", { hour12: false }),
-        msgs: [], affinity: 0 });
+        msgs: [], affinity: 0, protagId: cfg.activeProtagId, backstory: "" });
       startBlankSession();
       applyCfg();
       setEmotion("开心");
@@ -644,7 +677,230 @@ $("user-input").addEventListener("input", function () {
 });
 
 $("btn-settings").onclick = openSettings;
-function openSettings() { $("settings").classList.add("open"); }
+function openSettings() { $("settings").classList.add("open"); refreshLive2dUI(); }
+// 设置分区标签导航
+function switchSettingsTab(sec) {
+  document.querySelectorAll(".settings-tab").forEach(t => t.classList.toggle("active", t.dataset.sec === sec));
+  document.querySelectorAll(".settings-sec").forEach(s => s.style.display = (s.dataset.sec === sec ? "" : "none"));
+  $("settings").scrollTop = 0;
+}
+document.querySelectorAll(".settings-tab").forEach(t => t.onclick = () => switchSettingsTab(t.dataset.sec));
+
+// ============ Live2D（测试版）：导入 / 多模型管理 / 情绪映射 UI ============
+async function refreshLive2dUI() {
+  const sel = $("cfg-sprite-mode"); if (!sel) return;
+  sel.value = cfg.spriteMode || "image";
+  const wbSel = $("wb-l2d-mode"); if (wbSel) wbSel.value = cfg.spriteMode || "image";
+  // 保持cfg.live2dId与该角色当前模型同步
+  try {
+    const activeId = await getActiveId(cfg.activeCharId);
+    if (activeId && !cfg.live2dId) cfg.live2dId = activeId;
+  } catch (e) {}
+  let options = null;
+  try { options = await getModelOptions(cfg.activeCharId, cfg.live2dId); } catch (e) {}
+  $("live2d-status").textContent = options
+    ? "已导入模型：" + options.expressions.length + " 个表情 / " + options.motions.length + " 个动作"
+    : "未导入模型";
+  document.querySelectorAll("#l2d-map select").forEach(s => {
+    const emo = s.dataset.emo;
+    const cur = (cfg.live2dMap || {})[emo] || "none";
+    s.innerHTML = '<option value="none">无（不触发）</option>' +
+      (options ? options.expressions.map(e => `<option value="exp:${e.name.replace(/"/g, "&quot;")}">表情：${e.name}</option>`).join("") +
+        options.motions.map(m => `<option value="motion:${m.group}:${m.index}">动作：${m.name}</option>`).join("") : "");
+    s.value = cur;
+  });
+  // 回填大小/位置滑块
+  syncViewInputs();
+  if ($("workbench").classList.contains("show")) renderWbLive2d();
+}
+// 把 cfg 的 Live2D 视图参数同步到渲染模块与滑块显示
+function syncViewInputs() {
+  const scale = $("cfg-l2d-scale"), x = $("cfg-l2d-x"), y = $("cfg-l2d-y");
+  if (!scale || !x || !y) return;
+  scale.value = cfg.l2dScale != null ? cfg.l2dScale : 1;
+  x.value = cfg.l2dOffsetX || 0;
+  y.value = cfg.l2dOffsetY || 0;
+  $("lbl-l2d-scale").textContent = Math.round(scale.value * 100) + "%";
+  $("lbl-l2d-x").textContent = x.value;
+  $("lbl-l2d-y").textContent = y.value;
+  applyViewToEngine();
+}
+// 将当前 cfg 视图参数推给渲染引擎并立即重排
+function applyViewToEngine() {
+  window.__l2dView = { scale: cfg.l2dScale, offsetX: cfg.l2dOffsetX || 0, offsetY: cfg.l2dOffsetY || 0 };
+  if (cfg.spriteMode === "live2d") l2dRefreshFit();
+}
+function onLive2dImported(opts) {
+  toast("模型已添加：" + opts.expressions.length + " 个表情 / " + opts.motions.length + " 个动作");
+  refreshLive2dUI();
+  if (cfg.spriteMode === "live2d") applySprite();
+}
+// 设置区导入（保留，兼容旧流程）
+$("btn-live2d-import-zip").onclick = async () => {
+  const input = $("cfg-live2d-zip");
+  if (!input.files || !input.files.length) { toast("请先选中模型的 zip 压缩包"); return; }
+  try {
+    const r = await importFromZip(cfg.activeCharId, input.files[0]);
+    cfg.live2dId = r.id; saveStore();
+    onLive2dImported(r);
+  } catch (e) { showError("从 ZIP 导入模型失败", e.message); }
+};
+$("btn-live2d-import").onclick = async () => {
+  const input = $("cfg-live2d-files");
+  if (!input.files || !input.files.length) { toast("请先选中模型文件夹里的全部文件"); return; }
+  try {
+    const r = await importModel(cfg.activeCharId, input.files);
+    cfg.live2dId = r.id; saveStore();
+    onLive2dImported(r);
+  } catch (e) { showError("导入 Live2D 模型失败", e.message); }
+};
+$("btn-live2d-clear").onclick = async () => {
+  const id = cfg.live2dId || await getActiveId(cfg.activeCharId);
+  if (id) await deleteModel(cfg.activeCharId, id);
+  cfg.live2dId = null; cfg.spriteMode = "image";
+  saveStore(); applyCfg(); refreshLive2dUI();
+  toast("当前模型已删除");
+};
+
+// ---- 获取 Live2D 模型：下载站跳转 + 压缩包打包教程 ----
+function openL2dHelp() { $("l2d-help-modal").classList.add("show"); }
+["btn-live2d-help", "wb-l2d-help"].forEach(id => { const el = $(id); if (el) el.onclick = openL2dHelp; });
+$("l2d-help-close").onclick = () => $("l2d-help-modal").classList.remove("show");
+$("l2d-help-modal").addEventListener("click", e => { if (e.target === $("l2d-help-modal")) $("l2d-help-modal").classList.remove("show"); });
+document.querySelectorAll(".l2d-site").forEach(b => b.onclick = () => openExternal(b.dataset.url));
+
+// ---- 工作台 Live2D 多模型管理 ----
+async function renderWbLive2d() {
+  const modeSel = $("wb-l2d-mode"); if (!modeSel) return;
+  modeSel.value = cfg.spriteMode || "image";
+  // 角色 chips
+  const chips = $("wb-l2d-char-chips"); chips.innerHTML = "";
+  cfg.characters.forEach(c => {
+    const s = document.createElement("span");
+    s.className = "chip" + (c.id === cfg.activeCharId ? " active" : "");
+    s.textContent = c.name || "未命名";
+    s.onclick = () => { pushActiveFromCfg(); cfg.activeCharId = c.id; syncActiveToCfg(); saveStore(); applyCfg(); renderWorkbench(); refreshLive2dUI(); };
+    chips.appendChild(s);
+  });
+  // 模型列表
+  const list = $("wb-l2d-list"); list.innerHTML = "";
+  let models = [];
+  try { models = await listModels(cfg.activeCharId); } catch (e) {}
+  const activeId = cfg.live2dId || await getActiveId(cfg.activeCharId).catch(() => null);
+  if (!models.length) {
+    list.innerHTML = '<div style="font-size:.85rem;color:#a898c0;padding:8px">此角色还没有 Live2D 模型，用下面的方式添加</div>';
+    return;
+  }
+  models.forEach(m => {
+    const card = document.createElement("div");
+    card.className = "l2d-model-card" + (m.id === activeId ? " active" : "");
+    // 预览图
+    const pv = document.createElement("img");
+    pv.className = "l2d-model-pv";
+    pv.src = m.preview || ""; pv.alt = "";
+    pv.style.display = m.preview ? "" : "none";
+    if (!m.preview) { pv.parentElement; }
+    card.appendChild(pv);
+    if (!m.preview) {
+      const ph = document.createElement("div"); ph.className = "l2d-model-ph"; ph.textContent = (m.name || "模型").slice(0, 1);
+      card.appendChild(ph);
+    }
+    const info = document.createElement("div"); info.className = "l2d-model-info";
+    const nm = document.createElement("div"); nm.className = "l2d-model-name"; nm.textContent = m.name;
+    const meta = document.createElement("div"); meta.className = "l2d-model-meta"; meta.textContent = m.expCount + " 表情 / " + m.motionCount + " 动作";
+    info.appendChild(nm); info.appendChild(meta);
+    card.appendChild(info);
+    const acts = document.createElement("div"); acts.className = "l2d-model-acts";
+    const mkBtn = (txt, fn) => { const b = document.createElement("button"); b.className = "btn ghost small"; b.textContent = txt; b.onclick = ev => { ev.stopPropagation(); fn(); }; return b; };
+    if (m.id === activeId) {
+      const tag = document.createElement("span"); tag.className = "l2d-default-tag"; tag.textContent = "默认"; acts.appendChild(tag);
+    } else {
+      acts.appendChild(mkBtn("设为默认", async () => {
+        await setActiveModel(cfg.activeCharId, m.id);
+        cfg.live2dId = m.id; saveStore();
+        if (cfg.spriteMode === "live2d") applySprite();
+        renderWbLive2d(); refreshLive2dUI(); toast("已设为默认模型: " + m.name);
+      }));
+    }
+    acts.appendChild(mkBtn("改名", () => {
+      const v = prompt("输入新的模型名字", m.name);
+      if (v && v.trim()) { renameModel(cfg.activeCharId, m.id, v.trim()).then(() => { renderWbLive2d(); refreshLive2dUI(); }); }
+    }));
+    // 预览图上传（隐藏 input）
+    const pvInput = document.createElement("input"); pvInput.type = "file"; pvInput.accept = "image/*"; pvInput.style.display = "none";
+    pvInput.onchange = () => { if (pvInput.files[0]) updatePreview(cfg.activeCharId, m.id, pvInput.files[0]).then(() => renderWbLive2d()); };
+    card.appendChild(pvInput);
+    acts.appendChild(mkBtn("预览图", () => pvInput.click()));
+    acts.appendChild(mkBtn("删除", async () => {
+      if (!confirm("删除模型「" + m.name + "」？")) return;
+      await deleteModel(cfg.activeCharId, m.id);
+      if (cfg.live2dId === m.id) { const a = await getActiveId(cfg.activeCharId).catch(() => null); cfg.live2dId = a || null; }
+      saveStore(); renderWbLive2d(); refreshLive2dUI();
+      if (cfg.spriteMode === "live2d") applySprite();
+      toast("模型已删除");
+    }));
+    card.appendChild(acts);
+    list.appendChild(card);
+  });
+}
+$("wb-l2d-mode").onchange = e => {
+  cfg.spriteMode = e.target.value; saveStore(); applyCfg(); refreshLive2dUI();
+  toast(cfg.spriteMode === "live2d" ? "已切换：Live2D 立绘" : "已切换：普通立绘");
+};
+async function wbImport(kind) {
+  const name = ($("wb-l2d-name").value || "").trim();
+  const previewFile = $("wb-l2d-preview").files[0] || null;
+  const meta = { name, previewFile };
+  try {
+    let r;
+    if (kind === "zip") {
+      const input = $("wb-l2d-zip");
+      if (!input.files || !input.files.length) { toast("请先选中 zip 压缩包"); return; }
+      r = await importFromZip(cfg.activeCharId, input.files[0], meta);
+    } else {
+      const input = $("wb-l2d-files");
+      if (!input.files || !input.files.length) { toast("请先选中模型文件"); return; }
+      r = await importModel(cfg.activeCharId, input.files, meta);
+    }
+    // 第一个模型自动设为默认；后续新增不抢占当前默认
+    if (!cfg.live2dId) cfg.live2dId = r.id;
+    saveStore();
+    $("wb-l2d-name").value = ""; $("wb-l2d-preview").value = "";
+    $("wb-l2d-zip").value = ""; $("wb-l2d-files").value = "";
+    onLive2dImported(r); renderWbLive2d();
+  } catch (e) { showError("添加 Live2D 模型失败", e.message); }
+}
+$("wb-l2d-import-zip").onclick = () => wbImport("zip");
+$("wb-l2d-import-files").onclick = () => wbImport("files");
+window.addEventListener("lycheei-char-changed", () => refreshLive2dUI());
+// 表情/动作预览：先关掉设置面板，让立绘露出来，再触发预览
+document.querySelectorAll(".l2d-preview").forEach(b => b.onclick = async () => {
+  const s = document.querySelector(`#l2d-map select[data-emo="${b.dataset.emo}"]`);
+  if (!s || s.value === "none") { toast("请先选一个表情或动作"); return; }
+  // 若当前不是 Live2D 模式，提示（预览只在 Live2D 立绘上有效）
+  if (cfg.spriteMode !== "live2d") { toast("请先把立绘模式切到 Live2D 再预览"); return; }
+  $("settings").classList.remove("open");
+  await new Promise(r => setTimeout(r, 120));  // 等面板收起动画，露出立绘
+  try { await l2dPreview(s.value); } catch (e) { toast("预览失败：" + e.message); }
+});
+// Live2D 大小/位置：拖动即时生效（无需重存）
+["scale", "x", "y"].forEach(k => {
+  const el = $("cfg-l2d-" + k); if (!el) return;
+  el.addEventListener("input", () => {
+    cfg.l2dScale = +$("cfg-l2d-scale").value;
+    cfg.l2dOffsetX = +$("cfg-l2d-x").value;
+    cfg.l2dOffsetY = +$("cfg-l2d-y").value;
+    $("lbl-l2d-scale").textContent = Math.round(cfg.l2dScale * 100) + "%";
+    $("lbl-l2d-x").textContent = cfg.l2dOffsetX;
+    $("lbl-l2d-y").textContent = cfg.l2dOffsetY;
+    applyViewToEngine();
+  });
+});
+if ($("btn-l2d-reset-view")) $("btn-l2d-reset-view").onclick = () => {
+  cfg.l2dScale = 1; cfg.l2dOffsetX = 0; cfg.l2dOffsetY = 0;
+  syncViewInputs();
+  toast("大小与位置已重置（点保存后永久生效）");
+};
 $("close-settings").onclick = () => $("settings").classList.remove("open");
 
 $("btn-history").onclick = () => { renderHistory(); $("history-panel").classList.add("show"); };
@@ -695,10 +951,12 @@ function saveSettings() {
     name: $("cfg-name").value.trim() || "角色",
     persona: $("cfg-persona").value.trim() || cfg.persona,
     username: $("cfg-username").value.trim() || "你",
+    userPersona: $("cfg-userpersona").value.trim(),
     ttsProvider: $("cfg-ttsprovider").value,
     fishKey: $("cfg-fishkey").value.trim(),
     fishVoice: $("cfg-fishvoice").value.trim(),
     fishEmoTags: $("cfg-emotags").checked,
+    lipSync: $("cfg-lipsync").checked,
     fishProxy: $("cfg-fishproxy").value.trim(),
     ttslang: $("cfg-ttslang").value,
     rate: +$("cfg-rate").value, pitch: +$("cfg-pitch").value,
@@ -707,9 +965,14 @@ function saveSettings() {
     fontSize: +$("cfg-font").value,
     typewriter: $("cfg-typewriter").checked,
     updatesUrl: $("cfg-updatesurl").value.trim(),
-    repo: $("cfg-repo").value.trim()
+    repo: $("cfg-repo").value.trim(),
+    spriteMode: $("cfg-sprite-mode").value,
+    l2dScale: +$("cfg-l2d-scale").value,
+    l2dOffsetX: +$("cfg-l2d-x").value,
+    l2dOffsetY: +$("cfg-l2d-y").value,
+    live2dMap: (() => { const m = {}; document.querySelectorAll("#l2d-map select").forEach(s => m[s.dataset.emo] = s.value); return m; })()
   });
-  saveStore(); applyCfg();
+  saveStore(); applyCfg(); refreshLive2dUI();
   toast("设置已保存");
 }
 $("btn-save").onclick = () => { saveSettings(); $("settings").classList.remove("open"); };
@@ -720,12 +983,18 @@ function clearAll() {
   typeText("我们重新开始吧，" + cfg.username + "～");
   toast("当前对话已清空");
 }
-$("btn-clear").onclick = clearAll;
-$("btn-clear-chat").onclick = clearAll;
+async function askClearAll() {
+  const ok = await confirmAction("清空当前对话", "这会删除当前对话的全部聊天记录并重置好感度，且无法撤销。其它对话不受影响。确定要清空吗？", "确认清空");
+  if (ok) clearAll();
+}
+$("btn-clear").onclick = askClearAll;
+$("btn-clear-chat").onclick = askClearAll;
 // Galgame 对话框折叠 / 展开
 $("btn-dialog-mini").onclick = () => {
   cfg.dialogMini = !cfg.dialogMini;
-  saveStore(); applyCfg();
+  // 只切对话框样式，不要重建立绘（重建会在过渡动画中读到错误尺寸，导致立绘宽度变化）
+  // Live2D 画布尺寸由渲染循环每帧守护，容器尺寸并未改变，无需重建
+  saveStore(); applyCfg({ skipSprite: true });
   toast(cfg.dialogMini ? "对话框已收起" : "对话框已展开");
 };
 
@@ -744,7 +1013,9 @@ $("wb-close").onclick = () => $("workbench").classList.remove("show");
 function switchWbTab(tab) {
   document.querySelectorAll(".wb-tab").forEach(x => x.classList.toggle("active", x.dataset.tab === tab));
   $("wb-sprite").style.display = tab === "sprite" ? "" : "none";
+  $("wb-live2d").style.display = tab === "live2d" ? "" : "none";
   $("wb-bg").style.display = tab === "bg" ? "" : "none";
+  if (tab === "live2d") renderWbLive2d();
 }
 document.querySelectorAll(".wb-tab").forEach(t => t.onclick = () => switchWbTab(t.dataset.tab));
 function renderWorkbench() {
@@ -754,7 +1025,7 @@ function renderWorkbench() {
     const s = document.createElement("span");
     s.className = "chip" + (c.id === cfg.activeCharId ? " active" : "");
     s.textContent = c.name || "未命名";
-    s.onclick = () => { pushActiveFromCfg(); cfg.activeCharId = c.id; syncActiveToCfg(); saveStore(); applyCfg(); renderWorkbench(); };
+    s.onclick = () => { pushActiveFromCfg(); cfg.activeCharId = c.id; syncActiveToCfg(); saveStore(); applyCfg(); renderWorkbench(); refreshLive2dUI(); };
     wcc.appendChild(s);
   });
   const pv = $("wb-sprite-preview");
@@ -835,6 +1106,7 @@ if (window.visualViewport) {
 
 // 启动
 loadStore();
+applyViewToEngine();  // Live2D 立绘 mount 前先同步大小/位置参数
 applyCfg();
 if (history.length) {
   showSessionLast();

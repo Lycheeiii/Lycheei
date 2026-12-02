@@ -1,6 +1,17 @@
 // ============ 语音合成与播放（Fish Audio 原生流式 + 网页兜底 + 多角色调度） ============
 import { $, toast, showError } from "./utils.js";
 import { cfg, history, ctxEmotion } from "./store.js";
+import { startLip, stopLip, estimateDuration } from "./lipsync.js";
+
+// 口型总开关：仅 Live2D 模式下生效，受设置里的 lipSync 控制；用 window 标记供实时读取
+function lipEnabled() { return cfg.lipSync !== false; }
+function lipStart(durationMs, text) {
+  if (!lipEnabled()) return;
+  const dur = (Number(durationMs) > 0) ? durationMs : estimateDuration(text);
+  // 传 text 让音节周期按字数自适应（每字一张合），节奏贴合语速、不再过快
+  startLip(dur, { text: text || "" });
+}
+function lipEnd() { stopLip(); }
 
 // ============ TTS ============
 // Fish Audio S2 官方情绪标签（docs.fish.audio/docs/core-features/emotions）
@@ -42,7 +53,8 @@ async function speakScript(text, emo, onEnd) {
   });
   if (!queue.length) { if (onEnd) onEnd(); return; }
   // 只有主角色自己 → 原有单角色链路（整段流式）
-  if (queue.length === 1 && queue[0].name === cfg.name) { await speakFish(text, emo, onEnd); return; }
+  // 用 queue[0].text（已剥离「角色名：」前缀），不要传原始 text，否则角色名被一起朗读
+  if (queue.length === 1 && queue[0].name === cfg.name) { await speakFish(queue[0].text, emo, onEnd); return; }
   for (let i = 0; i < queue.length; i++) {
     const g = queue[i];
     const isUser = g.name === cfg.username;
@@ -55,10 +67,14 @@ async function speakScript(text, emo, onEnd) {
 function speakBrowser(text) {
   if (!window.speechSynthesis) return;
   speechSynthesis.cancel();
+  lipEnd();
   const u = new SpeechSynthesisUtterance(text);
   const voices = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith(cfg.ttslang.slice(0, 2)));
   if (voices.length) u.voice = voices[0];
   u.lang = cfg.ttslang; u.rate = cfg.rate; u.pitch = cfg.pitch;
+  u.onstart = () => lipStart(0, text);
+  u.onend = () => lipEnd();
+  u.onerror = () => lipEnd();
   speechSynthesis.speak(u);
 }
 const IS_NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
@@ -66,12 +82,14 @@ let fishDoneCb = null;
 let currentNativeAbort = null;   // 当前分句流水线的中断函数
 if (IS_NATIVE && window.Capacitor.Plugins.FishTTS) {
   window.Capacitor.Plugins.FishTTS.addListener("done", (data) => {
+    lipEnd();   // 原生播完（或出错）→ 口型归零
     if (fishDoneCb) { const cb = fishDoneCb; fishDoneCb = null; cb(data); }
   });
 }
 // 终止正在进行的原生语音流水线
 let speechStopSeq = 0;   // 外部停止计数：被叫停的语音用它识别自己已停止，静默退出不弹错误
 function abortNativeSpeech() {
+  lipEnd();   // 打断语音 → 口型归零
   if (currentNativeAbort) { try { currentNativeAbort(); } catch (e) {} currentNativeAbort = null; }
   if (fishDoneCb) { const cb = fishDoneCb; fishDoneCb = null; cb(); }
   speechStopSeq++;
@@ -84,6 +102,17 @@ function stripNarration(text) {
   s = s.replace(/【[^】]*】/g, " ");
   s = s.replace(/\*[^*\n]*\*/g, " ");
   return s.replace(/\s+/g, " ").trim();
+}
+// 剥离开头的「角色名：」前缀（只匹配已知角色名，避免误伤台词里的冒号）
+function stripLeadingSpeaker(s) {
+  const names = [...(cfg.characters || []).map(c => c.name), cfg.username, cfg.name].filter(Boolean);
+  names.sort((a, b) => String(b).length - String(a).length);
+  for (const n of names) {
+    const esc = String(n).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp("^\\s*" + esc + "\\s*[：:]\\s*");
+    if (re.test(s)) return s.replace(re, "");
+  }
+  return s;
 }
 // 按标点切短句（首句越短出声越快），超长句强制截断
 function splitSegments(text) {
@@ -107,7 +136,9 @@ function splitSegments(text) {
 async function speakFish(text, emo, onEnd, voiceId) {
   // 语音只读台词，旁白（括号内容）不读；voiceId 可指定角色音色（多角色）
   // 情绪语气标签可开关（S2 系模型支持 [happy] 等；若被念出英文请关闭）
-  const spoken = stripNarration(text).replace(/^\s*[【\[][^】\]]{1,6}[】\]]\s*/, "").trim();
+  // 依次剥离：括号旁白 → 【】/[] 标签 → 开头「角色名：」前缀（防止把说话人名也读出来）
+  const spoken = stripLeadingSpeaker(stripNarration(text)
+    .replace(/^\s*[【\[][^】\]]{1,6}[】\]]\s*/, "")).trim();
   const tag = (cfg.fishEmoTags !== false) ? FISH_TAGS[emo] : null;
   const withTag = s => tag ? "[" + tag + "] " + s : s;
   if (!spoken) { if (onEnd) onEnd(); return; }
@@ -136,6 +167,9 @@ async function speakFish(text, emo, onEnd, voiceId) {
       const playP = plugin.play({ url: r.url });
       const timeoutP = new Promise((_, rej) => setTimeout(() => rej(new Error("播放缓冲超时")), 25000));
       await Promise.race([playP, timeoutP]);
+      // 关键：原生 play() 在 MediaPlayer.prepare()+start() 之后才 resolve（见 Java play 方法）。
+      // 必须等它 resolve 才是真正出声的时机，否则 prepare 缓冲合成数据期间嘴会先动、声音后到。
+      lipStart(r.durationMs || 0, spoken);
       const d = await doneWait(60000);
       if (stop || speechStopSeq !== mySeq) return;
       if (d && d.error) throw new Error(d.error);
@@ -195,7 +229,8 @@ async function speakFish(text, emo, onEnd, voiceId) {
         errStreak = 0;
         kick();
         try {
-          await plugin.play({ path: r.path });
+          await plugin.play({ path: r.path });   // 等真正出声（prepare+start 完成）再张嘴
+          lipStart(0, spoken);   // 口型：按文本内容开合（兜底分句链路）
         } catch (pe) {
           if (stop || speechStopSeq !== mySeq2) return;   // 停止导致的播放中断不算错误
           throw pe;
@@ -244,7 +279,7 @@ async function speakFish(text, emo, onEnd, voiceId) {
       return;
     }
     lastFishBlob = blob;
-    await playFishBlob(blob, onEnd);
+    await playFishBlob(blob, onEnd, spoken);
   } catch (e) {
     if (e.name === "AbortError") {
       showError("语音请求超时", "30 秒内未收到 Fish Audio 响应。\n排查建议: 检查网络是否能访问 api.fish.audio；若在网页版使用，确认代理地址可用。");
@@ -256,13 +291,21 @@ async function speakFish(text, emo, onEnd, voiceId) {
   }
 }
 let lastFishBlob = null;
-function playFishBlob(blob, onEnd) {
+function playFishBlob(blob, onEnd, spokenText) {
   // 返回 Promise：网页通道可串行等待播放完成（多角色逐个朗读用）
   return new Promise(resolve => {
     fishAudio = new Audio(URL.createObjectURL(blob));
-    fishAudio.onended = () => { if (onEnd) onEnd(); resolve(); };
-    fishAudio.onerror = () => { if (onEnd) onEnd(); resolve(); };
-    fishAudio.play().catch(() => {
+    const finish = () => { lipEnd(); if (onEnd) onEnd(); resolve(); };
+    fishAudio.onended = finish;
+    fishAudio.onerror = finish;
+    // 拿到真实音频时长后启动口型（未就绪则用文本估算，保证一定张嘴）
+    // 关键：口型必须在真正出声时启动，而不是 loadedmetadata（拿到时长但还没开始播）。
+    // play() 的 Promise 在音频真正开播时 resolve，此时启动可避免「嘴先动、声音后到」。
+    const kickLip = () => lipStart(fishAudio && fishAudio.duration ? fishAudio.duration * 1000 : 0, spokenText || "");
+    fishAudio.play().then(() => {
+      kickLip();   // 真正开播才张嘴
+    }).catch(() => {
+      lipEnd();
       // 自动播放被系统拦截（脱离了用户手势），给出点击重播入口
       const btn = $("tts-replay");
       btn.style.display = "flex";
@@ -272,6 +315,7 @@ function playFishBlob(blob, onEnd) {
   });
 }
 function stopFishAudio() {
+  lipEnd();   // 停止语音 → 口型归零
   if (fishAudio) { fishAudio.pause(); fishAudio = null; }
   if (window.speechSynthesis) speechSynthesis.cancel();
   if (IS_NATIVE) abortNativeSpeech();  // 终止分句流水线并停止播放
