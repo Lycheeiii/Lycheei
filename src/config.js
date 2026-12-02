@@ -1,6 +1,6 @@
 // ============ 常量与配置（版本/更新日志/预设/情绪） ============
-const APP_VERSION = "1.16.1";
-const BUILD_DATE = "2026-11-30";
+const APP_VERSION = "1.17.0";
+const BUILD_DATE = "2026-12-02";
 const DEFAULT_REPO = "Lycheeiii/Lycheei"; // GitHub 仓库 owner/repo，发布后填入
 
 const CHANGELOG = [
